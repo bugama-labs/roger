@@ -31,7 +31,3 @@ Needs macOS 15+, [GitHub CLI](https://cli.github.com) and [Claude Code](https://
 ```sh
 bash <(gh api repos/yevgeniyo-ps/roger/contents/uninstall.sh -H "Accept: application/vnd.github.raw")
 ```
-
----
-
-Mascot: "Happy Dog" by Fabio, [LottieFiles](https://lottiefiles.com/free-animation/happy-dog-HdY65DrCR9) (Lottie Simple License).
