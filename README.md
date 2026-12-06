@@ -27,56 +27,41 @@ on your desktop as a small dog and works in every app: Slack, WhatsApp Web, Mail
 Roger uses Claude through your Claude Code login. An offline mode uses only macOS built-in spell
 checking and Apple's on-device translation.
 
-## Requirements
-
-- macOS 15 or later (macOS 26 or later for the Liquid Glass look and offline translation)
-- Xcode Command Line Tools, with Swift 6: `xcode-select --install`
-- [Claude Code](https://claude.com/claude-code), installed and logged in. Roger runs the `claude`
-  command with your existing login to fix and translate text. The Offline engine works without it.
-
 ## Install
 
-```sh
-git clone https://github.com/yevgeniyo-ps/roger.git ~/code/roger
-cd ~/code/roger
-./build.sh install
-open /Applications/Roger.app
-```
-
-`./build.sh` builds `build/Roger.app`; `./build.sh install` also copies it to `/Applications`.
-
-### Optional: keep permissions across updates
-
-macOS ties the Accessibility permission to the app's signature. Without a signing identity, the
-build is signed ad hoc, its signature changes on every build, and you must grant the permission
-again after each update. To avoid that, create a local code-signing certificate once.
-`build.sh` uses it automatically when it exists:
+Open Terminal and run one command:
 
 ```sh
-cd "$(mktemp -d)"
-openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 3650 -nodes \
-  -subj "/CN=Roger Local Signing" \
-  -addext "extendedKeyUsage=critical,codeSigning" \
-  -addext "keyUsage=critical,digitalSignature" \
-  -addext "basicConstraints=critical,CA:false"
-openssl pkcs12 -export -legacy -out roger.p12 -inkey key.pem -in cert.pem \
-  -name "Roger Local Signing" -passout pass:roger-tmp
-security import roger.p12 -k ~/Library/Keychains/login.keychain-db -P roger-tmp -T /usr/bin/codesign
-rm -f key.pem roger.p12
+bash <(gh api repos/yevgeniyo-ps/roger/contents/install.sh -H "Accept: application/vnd.github.raw")
 ```
 
-Then run `./build.sh install` again. The certificate is only used to sign Roger; it is not marked as
-trusted for anything. To remove it, delete "Roger Local Signing" in Keychain Access.
+It needs the [GitHub CLI](https://cli.github.com) logged in (`gh auth login`), because the repository
+is private. If you already have a copy of the repository, run `./install.sh` in it instead.
 
-## First run
+The installer does everything else:
 
-1. **Accessibility permission.** Double-clicking the dog presses ⌘C and ⌘V for you in the app you
-   are using, which macOS only allows after you approve it. Select some text, double-click the dog,
-   and turn on Roger in System Settings → Privacy & Security → Accessibility.
-2. **Keyboard shortcuts (optional).** Roger adds "Fix with Roger" and "Translate with Roger" to the
+1. Checks for macOS 15 or later, and installs the Xcode Command Line Tools if they are missing.
+2. Downloads the source to `~/code/roger`, or updates it if it is already there.
+3. Offers to install [Claude Code](https://claude.com/claude-code) if it is missing. Roger uses it
+   to fix and translate text; the Offline engine works without it.
+4. Creates a local signing certificate, "Roger Local Signing", so that macOS keeps Roger's
+   permissions after updates. It is used only to sign Roger and is not trusted for anything else.
+5. Builds Roger, installs it to `/Applications`, adds it to the Services menu and starts it.
+6. Opens System Settings → Privacy & Security → Accessibility.
+
+**Your one step:** turn on Roger in that Accessibility list. Roger needs this to press ⌘C and ⌘V
+for you when you double-click the dog. You do it only once.
+
+If the installer had to install Claude Code, also run `claude` once in Terminal to log in.
+
+To **update** Roger later, run the same command again.
+
+## Optional settings
+
+1. **Keyboard shortcuts (optional).** Roger adds "Fix with Roger" and "Translate with Roger" to the
    Services menu. To give them shortcuts, open System Settings → Keyboard → Keyboard Shortcuts →
    Services → Text.
-3. **Offline translation (optional).** Download the languages you need in System Settings →
+2. **Offline translation (optional).** Download the languages you need in System Settings →
    General → Language & Region → Translation Languages.
 
 ## Use
@@ -114,24 +99,21 @@ Choose the engine in the menu-bar dog → Engine.
 
 ## Update
 
-```sh
-cd ~/code/roger
-git pull
-./build.sh install
-```
-
-Then quit Roger from the menu-bar dog and open it again.
+Run the install command again, or `./install.sh` in your copy of the repository.
 
 ## Uninstall
 
+Run one command:
+
 ```sh
-rm -rf /Applications/Roger.app
-rm -f ~/Library/Application\ Support/Google/Chrome/NativeMessagingHosts/com.yevgeniy.roger.json
-defaults delete com.yevgeniy.roger
+bash <(gh api repos/yevgeniyo-ps/roger/contents/uninstall.sh -H "Accept: application/vnd.github.raw")
 ```
 
-Also remove Roger from System Settings → Privacy & Security → Accessibility, and the Chrome
-extension from `chrome://extensions` if you loaded it.
+Or run `./uninstall.sh` in your copy of the repository. It quits Roger, removes
+`/Applications/Roger.app`, its Services menu items, its Accessibility permission, its settings and
+its browser connection files. It asks before it deletes the signing certificate or the source folder.
+
+If you loaded the Chrome extension, remove it at `chrome://extensions`.
 
 ## Credits
 
