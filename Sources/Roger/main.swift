@@ -625,16 +625,17 @@ func mascotIcon(_ name: String, points: CGFloat = 20) -> NSImage? {
     renderMascot(name, pixels: Int(points * 2)).map { NSImage(cgImage: $0, size: NSSize(width: points, height: points)) }
 }
 
-/// Renders the first frame of a mascot animation, cropped to the dog, as a square bitmap.
+/// Renders one frame of a mascot animation (the first by default), cropped to the dog, as a
+/// square bitmap.
 @MainActor
-func renderMascot(_ name: String, pixels: Int) -> CGImage? {
+func renderMascot(_ name: String, pixels: Int, progress: Double = 0) -> CGImage? {
     guard let animation = loadAnimation(name) else { return nil }
     let canvas = animation.size
     // The main-thread engine draws real sublayers, so CALayer.render(in:) can capture them offscreen.
     let layer = LottieAnimationLayer(
         animation: animation, configuration: LottieConfiguration(renderingEngine: .mainThread))
     layer.frame = CGRect(origin: .zero, size: canvas)
-    layer.currentProgress = 0
+    layer.currentProgress = progress
     layer.layoutIfNeeded()
     layer.forceDisplayUpdate()
     func drawTree(_ layer: CALayer) {
@@ -1294,6 +1295,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 if ChromeBridge.isHostLaunch {
     ChromeBridge.serveOneMessage()
+}
+
+// `Roger --render-readme <file.png>` writes the animated mascot for the README as an animated PNG,
+// at the app's idle speed (0.5×). APNG keeps soft transparent edges, unlike GIF.
+if let flag = CommandLine.arguments.firstIndex(of: "--render-readme"), flag + 1 < CommandLine.arguments.count {
+    let url = URL(fileURLWithPath: CommandLine.arguments[flag + 1]) as CFURL
+    MainActor.assumeIsolated {
+        let frames = 63  // every second frame of the 126-frame animation
+        let delay = 2 / 29.97 / 0.5
+        guard let file = CGImageDestinationCreateWithURL(url, "public.png" as CFString, frames, nil) else { exit(1) }
+        let loop = [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: 0]] as CFDictionary
+        CGImageDestinationSetProperties(file, loop)
+        let timing = [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: delay]] as CFDictionary
+        for i in 0..<frames {
+            if let frame = renderMascot("mascot", pixels: 256, progress: Double(i) / Double(frames)) {
+                CGImageDestinationAddImage(file, frame, timing)
+            }
+        }
+        exit(CGImageDestinationFinalize(file) ? 0 : 1)
+    }
 }
 
 // `Roger --render-icons <dir>` writes the extension icons (16/32/48/128 px) from the mascot.
