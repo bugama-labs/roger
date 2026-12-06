@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="docs/roger.png" width="128" alt="Roger, an orange dog mascot">
-</p>
-
 # Roger
 
 A dog on your Mac that fixes your grammar. Select text in any app, double-click the dog, and the
