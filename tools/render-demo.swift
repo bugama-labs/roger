@@ -19,8 +19,6 @@ struct Scene {
 let scenes = [
     Scene(before: "i wants to go to shop yesterday but it was closing",
           after: "I wanted to go to the shop yesterday, but it was closed."),
-    Scene(before: "privet, kak dela? zavtra uvidimsya",
-          after: "Привет, как дела? Завтра увидимся."),
 ]
 let sceneLength = 6.5  // seconds per scene
 
