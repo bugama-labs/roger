@@ -31,6 +31,7 @@ struct Frame {
     var fixedGlow: Double  // 0…1 green flash on the new text
     var cursor: CGPoint
     var clicks: [Double]  // 0…1 progress of click ripples on the cursor
+    var label: Double = 0  // 0…1 opacity of the "Double-click" label
     var mood: Mood
     var dogTime: Double  // seconds of dog animation played so far
 }
@@ -73,6 +74,8 @@ func frame(at time: Double) -> Frame {
         f.cursor = dogCenter
         f.mood = .happy
     }
+    // "Double-click" label: fades in as the cursor reaches the dog, out once Roger starts thinking.
+    f.label = min(ease((t - 2.1) / 0.3), 1 - ease((t - 3.3) / 0.4))
     return f
 }
 
@@ -109,6 +112,16 @@ struct DemoView: View {
                     .stroke(Color.white.opacity(0.7 * (1 - p)), lineWidth: 2)
                     .frame(width: 10 + 40 * p, height: 10 + 40 * p)
                     .position(frame.cursor)
+            }
+            if frame.label > 0 {
+                Text("Double-click")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor, in: Capsule())
+                    .opacity(frame.label)
+                    .position(x: dogCenter.x - 24, y: dogCenter.y - 92)
             }
             Image(systemName: "cursorarrow")
                 .font(.system(size: 22))
