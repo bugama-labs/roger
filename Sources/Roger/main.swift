@@ -1,8 +1,6 @@
 import AppKit
 import Lottie
-import NaturalLanguage
 import SwiftUI
-import Translation
 
 // MARK: - Claude backend (runs the local `claude` CLI, which uses your existing Claude Code login)
 
@@ -18,19 +16,6 @@ enum Claude {
     Do not add or remove information. Output only the corrected text, with no preamble, \
     quotes or explanations.
     """
-
-    static func translatePrompt(to language: String) -> String {
-        """
-        You are a professional translator. Translate the user's text into \(language). Make it \
-        sound natural and idiomatic to a native \(language) speaker, not word-for-word. Keep the \
-        meaning, tone, register and formatting (line breaks, lists, markdown, code). Do not \
-        translate code, URLs or product names. If the text is \(language) written in Latin letters \
-        (transliteration, e.g. "dom" or "privet, kak dela" for Russian), treat it as \(language), \
-        not as English, even for single words: write it in \(language)'s own script and fix it. \
-        If the text is already in \(language), fix its grammar and make it sound native instead. \
-        Output only the result, with no preamble, quotes or explanations.
-        """
-    }
 
     static func claudePath() -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -103,19 +88,9 @@ enum Claude {
     }
 }
 
-// MARK: - Offline engine (no AI service: macOS spell/grammar checker and on-device Apple Translation)
+// MARK: - Offline engine (no AI service: the macOS spelling and grammar checker)
 
 enum Offline {
-    struct Failure: LocalizedError {
-        let errorDescription: String?
-        init(_ message: String) { errorDescription = message }
-    }
-
-    /// Apple Translation does not support this language pair (for example Hebrew).
-    struct Unsupported: Error {
-        let language: String
-    }
-
     /// Applies the macOS spelling, grammar and autocorrection suggestions. Rule- and
     /// dictionary-based, so it fixes mistakes but cannot make phrasing sound more native.
     @MainActor
@@ -166,66 +141,6 @@ enum Offline {
         return out as String
     }
 
-    /// Translates on-device with Apple's Translation framework. The source language is detected
-    /// with NaturalLanguage; both language packs must be downloaded in System Settings.
-    static func translate(_ text: String, to targetName: String) async throws -> String {
-        guard #available(macOS 26, *) else {
-            throw Failure("Offline translation needs macOS 26 or later.")
-        }
-        guard let target = language(named: targetName) else {
-            throw Unsupported(language: targetName)
-        }
-        guard let detected = NLLanguageRecognizer.dominantLanguage(for: text) else {
-            throw Failure("Could not detect the language of the text.")
-        }
-        let source = Locale.Language(identifier: detected.rawValue)
-        if source.languageCode == target.languageCode { return text }
-
-        let availability = LanguageAvailability()
-        let supported = await availability.supportedLanguages
-        // Apple's language packs are regional (en-US, en-GB, …), while detection and Settings give
-        // plain codes ("en", "ru"). Try every regional variant of each language.
-        func variants(of language: Locale.Language) -> [Locale.Language] {
-            let matches = supported.filter { $0.languageCode == language.languageCode }
-            return matches.isEmpty ? [language] : matches
-        }
-        guard supported.contains(where: { $0.languageCode == source.languageCode }) else {
-            throw Unsupported(language: name(of: source))
-        }
-        guard supported.contains(where: { $0.languageCode == target.languageCode }) else {
-            throw Unsupported(language: targetName)
-        }
-
-        for from in variants(of: source) {
-            for to in variants(of: target) where await availability.status(from: from, to: to) == .installed {
-                return try await TranslationSession(installedSource: from, target: to).translate(text).targetText
-            }
-        }
-        // The status check can lag behind a fresh download, so try once before asking for one.
-        if let translated = try? await TranslationSession(installedSource: source, target: target).translate(text) {
-            return translated.targetText
-        }
-        throw Failure("Download \(name(of: source)) and \(targetName) in System Settings → General → "
-            + "Language & Region → Translation Languages, then try again.")
-    }
-
-    /// Maps an English language name from Settings, such as "Russian", to a Locale.Language.
-    static func language(named name: String) -> Locale.Language? {
-        let special = ["chinese (simplified)": "zh-Hans", "chinese (traditional)": "zh-Hant", "chinese": "zh-Hans"]
-        if let id = special[name.lowercased()] { return Locale.Language(identifier: id) }
-        let english = Locale(identifier: "en")
-        for code in Locale.LanguageCode.isoLanguageCodes {
-            if english.localizedString(forLanguageCode: code.identifier)?.caseInsensitiveCompare(name) == .orderedSame {
-                return Locale.Language(identifier: code.identifier)
-            }
-        }
-        return nil
-    }
-
-    static func name(of language: Locale.Language) -> String {
-        language.languageCode.flatMap { Locale(identifier: "en").localizedString(forLanguageCode: $0.identifier) }
-            ?? language.minimalIdentifier
-    }
 }
 
 // MARK: - UI
@@ -234,11 +149,6 @@ enum Mood { case idle, thinking, happy, error }
 
 enum Engine: String, CaseIterable {
     case claude = "Claude", offline = "Offline (no AI service)"
-}
-
-enum Mode: String, CaseIterable, Identifiable {
-    case fix = "Fix", translate = "Translate"
-    var id: Self { self }
 }
 
 @MainActor
@@ -250,117 +160,54 @@ final class Model: ObservableObject {
     @Published var mood = Mood.idle
     @Published var collapsed = false
     @Published var barking = false
-    @Published var mode = Mode.fix
-
-    /// Languages offered in the Translate tab; edited in Settings and kept in UserDefaults.
-    @Published var languages: [String] {
-        didSet { UserDefaults.standard.set(languages, forKey: "languages") }
-    }
-    @Published var targetLanguage: String {
-        didSet { UserDefaults.standard.set(targetLanguage, forKey: "targetLanguage") }
-    }
     @Published var engine: Engine {
         didSet { UserDefaults.standard.set(engine.rawValue, forKey: "engine") }
     }
-    /// True while the offline engine has handed a request to Claude (e.g. Hebrew).
-    @Published var claudeFallback = false
-    /// The mascot turns orange whenever Claude handles the text.
-    var usesClaude: Bool { engine == .claude || claudeFallback }
+    /// The mascot is orange when Claude handles the text.
+    var usesClaude: Bool { engine == .claude }
 
-    /// Text in the "Add a language" field in Settings. Kept here because the command-line
-    /// toolchain cannot expand SwiftUI's @State macro.
-    @Published var newLanguage = ""
-
-    var onOpenSettings: () -> Void = {}
     var onCollapse: () -> Void = {}
     var onExpand: () -> Void = {}
     var onMascotDrag: () -> Void = {}
     var onMascotRelease: () -> Void = {}
 
     init() {
-        let saved = UserDefaults.standard.stringArray(forKey: "languages") ?? []
-        let languages = saved.isEmpty ? ["English", "Russian", "Hebrew", "Spanish"] : saved
-        self.languages = languages
-        let target = UserDefaults.standard.string(forKey: "targetLanguage") ?? ""
-        self.targetLanguage = languages.contains(target) ? target : languages[0]
         self.engine = Engine(rawValue: UserDefaults.standard.string(forKey: "engine") ?? "") ?? .claude
-    }
-
-    func addLanguage(_ name: String) {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty,
-              !languages.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { return }
-        languages.append(name)
-    }
-
-    func removeLanguage(_ name: String) {
-        guard languages.count > 1 else { return }
-        languages.removeAll { $0 == name }
-        if !languages.contains(targetLanguage) { targetLanguage = languages[0] }
     }
 
     private func settle(after seconds: Double) {
         let current = mood
         Task {
             try? await Task.sleep(for: .seconds(seconds))
-            if mood == current {
-                mood = .idle
-                claudeFallback = false
-            }
+            if mood == current { mood = .idle }
         }
     }
 
-    /// Fixes or translates the input, depending on the selected tab.
-    /// Fixes or translates the input box, depending on the selected tab.
+    /// Fixes the input box.
     func run() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
         Task {
-            guard let result = await process(text, mode: mode) else { return }
+            guard let result = await process(text) else { return }
             output = result
             copy()
-            if let fallbackNote { status = fallbackNote + " Copied to clipboard." }
         }
     }
 
-    /// Set when the offline engine handed the last request to Claude.
-    private(set) var fallbackNote: String?
-
-    /// Runs one request with the current engine, updating mood and status. Shared by the bubble
-    /// and the Services menu. Returns nil on failure; the reason is in `status`.
-    func process(_ text: String, mode: Mode) async -> String? {
+    /// Fixes one text with the current engine, updating mood and status. Shared by the bubble,
+    /// the Services menu and the double click. Returns nil on failure; the reason is in `status`.
+    func process(_ text: String) async -> String? {
         busy = true
         defer { busy = false }
-        claudeFallback = false
-        fallbackNote = nil
         mood = .thinking
-        let prompt: String
-        switch mode {
-        case .fix:
-            prompt = Claude.fixPrompt
-            status = "Fixing…"
-        case .translate:
-            prompt = Claude.translatePrompt(to: targetLanguage)
-            status = "Translating to \(targetLanguage)…"
-        }
-        if engine == .offline { status = status.replacingOccurrences(of: "…", with: " offline…") }
+        status = engine == .offline ? "Fixing offline…" : "Fixing…"
         do {
             let result: String
-            switch (engine, mode) {
-            case (.claude, _): result = try await Claude.run(text, systemPrompt: prompt)
-            case (.offline, .fix): result = Offline.fix(text)
-            case (.offline, .translate):
-                do {
-                    result = try await Offline.translate(text, to: targetLanguage)
-                } catch let unsupported as Offline.Unsupported {
-                    // Fall back to Claude only for languages Apple cannot translate offline.
-                    status = "\(unsupported.language) is not available offline. Translating with Claude…"
-                    claudeFallback = true
-                    result = try await Claude.run(text, systemPrompt: prompt)
-                    fallbackNote = "\(unsupported.language) is not available offline, so Claude translated it."
-                }
+            switch engine {
+            case .claude: result = try await Claude.run(text, systemPrompt: Claude.fixPrompt)
+            case .offline: result = Offline.fix(text)
             }
-            status = fallbackNote ?? "Done"
+            status = "Done"
             mood = .happy
             settle(after: 2.5)
             return result
@@ -386,10 +233,7 @@ final class Model: ObservableObject {
         input = ""
         output = ""
         status = ""
-        if !busy {
-            mood = .idle
-            claudeFallback = false
-        }
+        if !busy { mood = .idle }
     }
 
     func copy() {
@@ -513,35 +357,11 @@ struct ContentView: View {
 
     private var bubble: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Picker("Mode", selection: $model.mode) {
-                    ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                if model.mode == .translate {
-                    Picker("To", selection: $model.targetLanguage) {
-                        ForEach(model.languages, id: \.self) { Text($0).tag($0) }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    .help("Translate to")
-                }
-                Spacer()
-                // Settings only hold translation languages, so the gear shows on the Translate tab only.
-                if model.mode == .translate {
-                    Button { model.onOpenSettings() } label: { Image(systemName: "gearshape") }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .help("Translation languages (⌘,)")
-                }
-            }
-            editor(text: $model.input, placeholder: "Paste text here… (Enter to \(model.mode.rawValue.lowercased()), Shift+Enter for a new line)")
+            editor(text: $model.input, placeholder: "Paste text here… (Enter to fix, Shift+Enter for a new line)")
             HStack {
                 Button { model.run() } label: {
                     // A plain accent capsule: .borderedProminent drew no label while the panel was inactive.
-                    Text(model.mode.rawValue)
+                    Text("Fix")
                         .fontWeight(.semibold)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16)
@@ -562,7 +382,7 @@ struct ContentView: View {
             // The trailing inset keeps a column free for the copy icon, so right-to-left text
             // (Hebrew, Arabic), which starts at the top-right, never runs under it.
             editor(text: $model.output,
-                   placeholder: model.mode == .fix ? "Corrected text appears here" : "Translation appears here",
+                   placeholder: "Corrected text appears here",
                    trailingInset: 34)
                 .overlay(alignment: .topTrailing) {
                     if !model.output.isEmpty {
@@ -585,7 +405,7 @@ struct ContentView: View {
         }
         .padding(12)
         .padding(.bottom, 14)
-        .frame(width: 500, height: 450)
+        .frame(width: 500, height: 418)
         .glassSurface(in: BubbleShape())
     }
 
@@ -665,61 +485,6 @@ func renderMascot(_ name: String, pixels: Int, progress: Double = 0) -> CGImage?
     return ctx.makeImage()
 }
 
-// MARK: - Settings
-
-struct SettingsView: View {
-    @ObservedObject var model: Model
-
-    private static let suggestions = [
-        "Arabic", "Chinese (Simplified)", "Dutch", "English", "French", "German", "Hebrew", "Hindi",
-        "Italian", "Japanese", "Korean", "Polish", "Portuguese", "Russian", "Spanish", "Turkish", "Ukrainian",
-    ]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Translation languages").font(.headline)
-            Text("These appear in the Translate tab. Drag to reorder.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            List {
-                ForEach(model.languages, id: \.self) { language in
-                    HStack {
-                        Text(language)
-                        Spacer()
-                        Button { model.removeLanguage(language) } label: {
-                            Image(systemName: "minus.circle.fill").foregroundStyle(.red)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.languages.count <= 1)
-                        .help("Remove \(language)")
-                    }
-                }
-                .onMove { model.languages.move(fromOffsets: $0, toOffset: $1) }
-            }
-            .listStyle(.bordered)
-            HStack {
-                TextField("Add a language, e.g. Italian", text: $model.newLanguage)
-                    .onSubmit(add)
-                Button("Add", action: add)
-                    .disabled(model.newLanguage.trimmingCharacters(in: .whitespaces).isEmpty)
-                Menu("Suggestions") {
-                    ForEach(Self.suggestions.filter { !model.languages.contains($0) }, id: \.self) { name in
-                        Button(name) { model.addLanguage(name) }
-                    }
-                }
-                .fixedSize()
-            }
-        }
-        .padding(16)
-        .frame(width: 400, height: 360)
-    }
-
-    private func add() {
-        model.addLanguage(model.newLanguage)
-        model.newLanguage = ""
-    }
-}
-
 extension View {
     /// Liquid Glass on macOS 26 and later; the frosted material on older systems.
     @ViewBuilder
@@ -730,7 +495,6 @@ extension View {
             background(.regularMaterial, in: shape)
         }
     }
-
 }
 
 /// Borderless panels refuse key status by default; Roger needs it for typing.
@@ -743,7 +507,7 @@ final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-// MARK: - Services ("Fix with Roger" / "Translate with Roger" in any app)
+// MARK: - Services ("Fix with Roger" in any app)
 
 /// Handles the services declared under NSServices in Info.plist (see build.sh). macOS sends the
 /// selected text on a pasteboard and replaces the selection with what we write back.
@@ -753,14 +517,6 @@ final class ServiceProvider: NSObject {
     init(model: Model) { self.model = model }
 
     @objc func fixText(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
-        handle(pboard, mode: .fix, error: error)
-    }
-
-    @objc func translateText(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
-        handle(pboard, mode: .translate, error: error)
-    }
-
-    private func handle(_ pboard: NSPasteboard, mode: Mode, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         guard let selection = pboard.string(forType: .string),
               !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             error.pointee = "Roger: no text selected." as NSString
@@ -780,7 +536,7 @@ final class ServiceProvider: NSObject {
         var result: String?
         var done = false
         Task {
-            result = await model.process(text, mode: mode)
+            result = await model.process(text)
             done = true
         }
         while !done {
@@ -809,7 +565,7 @@ enum ChromeBridge {
         CommandLine.arguments.dropFirst().contains { $0.hasPrefix("chrome-extension://") }
     }
 
-    /// Handles one request ({"mode": "fix"|"translate"|"copy", "text": …}) and exits.
+    /// Handles one request ({"mode": "fix"|"copy", "text": …}) and exits.
     static func serveOneMessage() -> Never {
         let input = FileHandle.standardInput
         let header = input.readData(ofLength: 4)
@@ -825,12 +581,11 @@ enum ChromeBridge {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             reply = ["text": text]
-        case let mode?:
+        case _?:
             let pasteboard = NSPasteboard.withUniqueName()
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
-            let service = mode == "translate" ? "Translate with Roger" : "Fix with Roger"
-            if NSPerformService(service, pasteboard), let result = pasteboard.string(forType: .string) {
+            if NSPerformService("Fix with Roger", pasteboard), let result = pasteboard.string(forType: .string) {
                 reply = ["text": result]
             } else {
                 reply = ["error": "Roger could not process the text. Check Roger's bubble for details."]
@@ -852,7 +607,7 @@ enum ChromeBridge {
         guard let executable = Bundle.main.executablePath else { return }
         let manifest: [String: Any] = [
             "name": hostName,
-            "description": "Roger grammar fixer and translator",
+            "description": "Roger grammar fixer",
             "path": executable,
             "type": "stdio",
             "allowed_origins": ["chrome-extension://\(extensionID)/"],
@@ -875,7 +630,6 @@ enum ChromeBridge {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var panel: NSPanel!
     var statusItem: NSStatusItem!
-    var settingsWindow: NSWindow?
     let model = Model()
     lazy var services = ServiceProvider(model: model)
     private var dragStart: NSPoint?
@@ -918,7 +672,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installEnterKey()
         installEditShortcuts()
         installSelectionColor()
-        model.onOpenSettings = { [weak self] in self?.openSettings() }
         model.onCollapse = { [weak self] in self?.resize(collapsed: true) }
         model.onExpand = { [weak self] in self?.resize(collapsed: false) }
         model.onMascotDrag = { [weak self] in self?.mascotDragged() }
@@ -928,7 +681,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showCollapsedAtBottomRight()
     }
 
-    static let expandedSize = NSSize(width: 524, height: 588)
+    static let expandedSize = NSSize(width: 524, height: 556)
     static let collapsedSize = NSSize(width: 158, height: 144)
 
     func showAtBottomRight() {
@@ -1102,7 +855,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let trailing = String(selection.reversed().prefix { $0.isWhitespace || $0.isNewline }.reversed())
         let text = selection.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard let result = await model.process(text, mode: .fix) else {
+        guard let result = await model.process(text) else {
             restore(pasteboard, saved)
             return
         }
@@ -1140,26 +893,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !items.isEmpty { pasteboard.writeObjects(items) }
     }
 
-    @objc func openSettings() {
-        if settingsWindow == nil {
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 400, height: 360),
-                styleMask: [.titled, .closable],
-                backing: .buffered, defer: false)
-            window.title = "Roger Settings"
-            window.isReleasedWhenClosed = false
-            // Same level as Roger, so it is not hidden behind it.
-            window.level = .statusBar
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            window.contentView = NSHostingView(rootView: SettingsView(model: model))
-            window.center()
-            settingsWindow = window
-        }
-        settingsWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    /// Enter in the input box runs Fix/Translate; Shift+Enter still inserts a new line.
+    /// Enter in the input box runs Fix; Shift+Enter still inserts a new line.
     /// A local monitor sees the key before the text view does, unlike SwiftUI's onKeyPress.
     private func installEnterKey() {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -1248,7 +982,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ?? NSImage(systemSymbolName: "text.badge.checkmark", accessibilityDescription: "Roger")
         let menu = NSMenu()
         menu.addItem(withTitle: "Show / Collapse Roger", action: #selector(togglePanel), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         let engineItem = NSMenuItem(title: "Engine", action: nil, keyEquivalent: "")
         let engineMenu = NSMenu()
         for engine in Engine.allCases {
@@ -1270,8 +1003,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Roger", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)

@@ -42,15 +42,6 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
       <key>NSRequiredContext</key><dict/>
       <key>NSTimeout</key><string>60000</string>
     </dict>
-    <dict>
-      <key>NSMenuItem</key><dict><key>default</key><string>Translate with Roger</string></dict>
-      <key>NSMessage</key><string>translateText</string>
-      <key>NSPortName</key><string>Roger</string>
-      <key>NSSendTypes</key><array><string>NSStringPboardType</string></array>
-      <key>NSReturnTypes</key><array><string>NSStringPboardType</string></array>
-      <key>NSRequiredContext</key><dict/>
-      <key>NSTimeout</key><string>60000</string>
-    </dict>
   </array>
 </dict>
 </plist>

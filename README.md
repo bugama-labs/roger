@@ -5,7 +5,7 @@
 # Roger
 
 A dog on your Mac that fixes your grammar. Select text in any app, double-click the dog, and the
-text is replaced with a correct, natural-sounding version. It also translates.
+text is replaced with a correct, natural-sounding version.
 
 ## Install
 
@@ -22,7 +22,7 @@ Needs macOS 15+, [GitHub CLI](https://cli.github.com) and [Claude Code](https://
 | Dog | Action |
 |---|---|
 | Double-click | Fix selected text |
-| Right-click | Opens a speech bubble above the dog with two tabs: **Fix** (paste text, get it corrected) and **Translate** (pick a language). Right-click again to close it. |
+| Right-click | Opens a speech bubble above the dog: paste text, press Enter, get it corrected. Right-click again to close it. |
 | Click | Gav! |
 | Drag | Move |
 
