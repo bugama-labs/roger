@@ -1309,7 +1309,8 @@ if let flag = CommandLine.arguments.firstIndex(of: "--render-readme"), flag + 1 
         CGImageDestinationSetProperties(file, loop)
         let timing = [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: delay]] as CFDictionary
         for i in 0..<frames {
-            if let frame = renderMascot("mascot", pixels: 256, progress: Double(i) / Double(frames)) {
+            // The orange Claude dog, as Roger looks with its default engine.
+            if let frame = renderMascot("mascot-claude", pixels: 256, progress: Double(i) / Double(frames)) {
                 CGImageDestinationAddImage(file, frame, timing)
             }
         }

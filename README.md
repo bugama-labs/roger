@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/roger.png" width="128" alt="Roger, a gray husky mascot">
+  <img src="docs/roger.png" width="128" alt="Roger, an orange dog mascot">
 </p>
 
 # Roger
