@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs or updates Roger in one go. Run it from a checkout (./install.sh) or without one:
-#   bash <(gh api repos/yevgeniyo-ps/roger/contents/install.sh -H "Accept: application/vnd.github.raw")
+#   bash <(curl -fsSL https://raw.githubusercontent.com/yevgeniyo-ps/roger/main/install.sh)
 set -euo pipefail
 
 REPO="yevgeniyo-ps/roger"
@@ -33,18 +33,14 @@ if [[ -d "$DEST/.git" ]]; then
 else
   step "Downloading the source"
   mkdir -p "$(dirname "$DEST")"
-  if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
-    gh repo clone "$REPO" "$DEST"
-  else
-    git clone "https://github.com/$REPO.git" "$DEST"
-  fi
+  git clone "https://github.com/$REPO.git" "$DEST"
 fi
 cd "$DEST"
 
 # 4. Claude Code, which Roger uses to fix and translate text
 if ! command -v claude >/dev/null && [[ ! -x "$HOME/.local/bin/claude" ]]; then
   step "Claude Code is not installed. Roger needs it for Fix and Translate (Offline mode works without it)."
-  read -r -p "Install Claude Code now with the official installer? [Y/n] " answer
+  read -r -p "Install Claude Code now with the official installer? [Y/n] " answer < /dev/tty
   if [[ ! "$answer" =~ ^[Nn] ]]; then
     curl -fsSL https://claude.ai/install.sh | bash
     CLAUDE_NEEDS_LOGIN=1

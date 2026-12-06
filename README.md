@@ -10,12 +10,12 @@ text is replaced with a correct, natural-sounding version.
 ## Install
 
 ```sh
-bash <(gh api repos/yevgeniyo-ps/roger/contents/install.sh -H "Accept: application/vnd.github.raw")
+bash <(curl -fsSL https://raw.githubusercontent.com/yevgeniyo-ps/roger/main/install.sh)
 ```
 
 Then turn on Roger in the Accessibility settings window that opens. Run the same command to update.
 
-Needs macOS 15+, [GitHub CLI](https://cli.github.com) and [Claude Code](https://claude.com/claude-code).
+Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 
 ## Use
 
@@ -29,5 +29,5 @@ Needs macOS 15+, [GitHub CLI](https://cli.github.com) and [Claude Code](https://
 ## Uninstall
 
 ```sh
-bash <(gh api repos/yevgeniyo-ps/roger/contents/uninstall.sh -H "Accept: application/vnd.github.raw")
+bash <(curl -fsSL https://raw.githubusercontent.com/yevgeniyo-ps/roger/main/uninstall.sh)
 ```

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Removes Roger from this Mac. Run it from a checkout (./uninstall.sh) or without one:
-#   bash <(gh api repos/yevgeniyo-ps/roger/contents/uninstall.sh -H "Accept: application/vnd.github.raw")
+#   bash <(curl -fsSL https://raw.githubusercontent.com/yevgeniyo-ps/roger/main/uninstall.sh)
 set -euo pipefail
 
 BUNDLE_ID="com.yevgeniy.roger"
@@ -9,7 +9,7 @@ APP="/Applications/Roger.app"
 CACHE="$HOME/Library/Caches/Roger"
 
 step() { printf "\n\033[1m==> %s\033[0m\n" "$*"; }
-ask() { local answer; read -r -p "$1 [y/N] " answer; [[ "$answer" =~ ^[Yy] ]]; }
+ask() { local answer; read -r -p "$1 [y/N] " answer < /dev/tty; [[ "$answer" =~ ^[Yy] ]]; }
 
 step "Quitting Roger"
 pkill -x Roger 2>/dev/null || true
