@@ -8,8 +8,12 @@ import Translation
 
 enum Claude {
     static let fixPrompt = """
-    You are a proofreader. Fix grammar, spelling and punctuation, and rewrite awkward \
-    phrasing so the text sounds natural to a native English speaker. Keep the original \
+    You are a proofreader. Detect the language of the text and work in that language; do not \
+    translate. Fix grammar, spelling and punctuation, and rewrite awkward phrasing so the text \
+    sounds natural to a native speaker. If the text is a non-Latin-script language written in \
+    Latin letters (transliteration, e.g. Russian "Zabralis'", "dom" or "privet, kak dela"), \
+    rewrite it in that language's own script (Забрались, дом, привет, как дела). Treat a word \
+    as transliteration when it reads as one and is not ordinary English. Keep the original \
     meaning, tone, language register and formatting (line breaks, lists, markdown, code). \
     Do not add or remove information. Output only the corrected text, with no preamble, \
     quotes or explanations.
@@ -20,9 +24,11 @@ enum Claude {
         You are a professional translator. Translate the user's text into \(language). Make it \
         sound natural and idiomatic to a native \(language) speaker, not word-for-word. Keep the \
         meaning, tone, register and formatting (line breaks, lists, markdown, code). Do not \
-        translate code, URLs or product names. If the text is already in \(language), fix its \
-        grammar and make it sound native instead. Output only the result, with no preamble, \
-        quotes or explanations.
+        translate code, URLs or product names. If the text is \(language) written in Latin letters \
+        (transliteration, e.g. "dom" or "privet, kak dela" for Russian), treat it as \(language), \
+        not as English, even for single words: write it in \(language)'s own script and fix it. \
+        If the text is already in \(language), fix its grammar and make it sound native instead. \
+        Output only the result, with no preamble, quotes or explanations.
         """
     }
 
@@ -243,6 +249,7 @@ final class Model: ObservableObject {
     @Published var busy = false
     @Published var mood = Mood.idle
     @Published var collapsed = false
+    @Published var barking = false
     @Published var mode = Mode.fix
 
     /// Languages offered in the Translate tab; edited in Settings and kept in UserDefaults.
@@ -304,11 +311,28 @@ final class Model: ObservableObject {
     }
 
     /// Fixes or translates the input, depending on the selected tab.
+    /// Fixes or translates the input box, depending on the selected tab.
     func run() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
+        Task {
+            guard let result = await process(text, mode: mode) else { return }
+            output = result
+            copy()
+            if let fallbackNote { status = fallbackNote + " Copied to clipboard." }
+        }
+    }
+
+    /// Set when the offline engine handed the last request to Claude.
+    private(set) var fallbackNote: String?
+
+    /// Runs one request with the current engine, updating mood and status. Shared by the bubble
+    /// and the Services menu. Returns nil on failure; the reason is in `status`.
+    func process(_ text: String, mode: Mode) async -> String? {
         busy = true
+        defer { busy = false }
         claudeFallback = false
+        fallbackNote = nil
         mood = .thinking
         let prompt: String
         switch mode {
@@ -320,36 +344,40 @@ final class Model: ObservableObject {
             status = "Translating to \(targetLanguage)…"
         }
         if engine == .offline { status = status.replacingOccurrences(of: "…", with: " offline…") }
-        let mode = mode, engine = engine, target = targetLanguage
-        var fallbackNote: String?
-        Task {
-            do {
-                let result: String
-                switch (engine, mode) {
-                case (.claude, _): result = try await Claude.run(text, systemPrompt: prompt)
-                case (.offline, .fix): result = Offline.fix(text)
-                case (.offline, .translate):
-                    do {
-                        result = try await Offline.translate(text, to: target)
-                    } catch let unsupported as Offline.Unsupported {
-                        // Fall back to Claude only for languages Apple cannot translate offline.
-                        status = "\(unsupported.language) is not available offline. Translating with Claude…"
-                        claudeFallback = true
-                        result = try await Claude.run(text, systemPrompt: prompt)
-                        fallbackNote = "\(unsupported.language) is not available offline, so Claude translated it."
-                    }
+        do {
+            let result: String
+            switch (engine, mode) {
+            case (.claude, _): result = try await Claude.run(text, systemPrompt: prompt)
+            case (.offline, .fix): result = Offline.fix(text)
+            case (.offline, .translate):
+                do {
+                    result = try await Offline.translate(text, to: targetLanguage)
+                } catch let unsupported as Offline.Unsupported {
+                    // Fall back to Claude only for languages Apple cannot translate offline.
+                    status = "\(unsupported.language) is not available offline. Translating with Claude…"
+                    claudeFallback = true
+                    result = try await Claude.run(text, systemPrompt: prompt)
+                    fallbackNote = "\(unsupported.language) is not available offline, so Claude translated it."
                 }
-                output = result
-                copy()
-                if let fallbackNote { status = fallbackNote + " Copied to clipboard." }
-                mood = .happy
-                settle(after: 2.5)
-            } catch {
-                status = error.localizedDescription
-                mood = .error
-                settle(after: 4)
             }
-            busy = false
+            status = fallbackNote ?? "Done"
+            mood = .happy
+            settle(after: 2.5)
+            return result
+        } catch {
+            status = error.localizedDescription
+            mood = .error
+            settle(after: 4)
+            return nil
+        }
+    }
+
+    /// A single click on the dog: show "Gav!" for a moment.
+    func bark() {
+        barking = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            barking = false
         }
     }
 
@@ -380,6 +408,7 @@ final class Model: ObservableObject {
 struct MascotView: View {
     let mood: Mood
     var claude = false
+    var barking = false
     var size: CGFloat = 56
 
     private static let offline = loadAnimation("mascot")
@@ -402,9 +431,20 @@ struct MascotView: View {
             .scaleEffect(2.4)
             .frame(width: size, height: size)
             .overlay(alignment: .topTrailing) { badge.font(.system(size: size / 5)).offset(x: -size / 8, y: size / 8) }
+            .overlay(alignment: .topLeading) {
+                if barking {
+                    Text("Gav!")
+                        .font(.system(size: size / 7, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .glassSurface(in: Capsule())
+                        .transition(.scale(scale: 0.3, anchor: .bottomTrailing).combined(with: .opacity))
+                }
+            }
             // LottieView keeps its first animation; a new identity makes it load the other color.
             .id(claude)
             .animation(.spring(duration: 0.3), value: mood)
+            .animation(.spring(duration: 0.25, bounce: 0.5), value: barking)
     }
 
     @ViewBuilder
@@ -456,15 +496,16 @@ struct ContentView: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: -6) {
             if !model.collapsed { bubble }
-            MascotView(mood: model.mood, claude: model.usesClaude, size: Self.mascotSize)
+            MascotView(mood: model.mood, claude: model.usesClaude, barking: model.barking, size: Self.mascotSize)
                 // Same padding in both states, so the mascot does not shift when it toggles.
                 .padding(.trailing, Self.mascotTrailing)
                 .contentShape(Rectangle())
-                // One gesture for both: a click toggles collapse, a drag moves the window.
+                // One gesture for clicks and drags; AppDelegate tells single from double clicks.
+                // Right-click is handled by an event monitor in AppDelegate.
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { _ in model.onMascotDrag() }
                     .onEnded { _ in model.onMascotRelease() })
-                .help(model.collapsed ? "Click to open, drag to move" : "Click to collapse, drag to move")
+                .help("Double-click: fix selected text · Right-click: open or close · Drag: move")
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -498,10 +539,18 @@ struct ContentView: View {
             }
             editor(text: $model.input, placeholder: "Paste text here… (Enter to \(model.mode.rawValue.lowercased()), Shift+Enter for a new line)")
             HStack {
-                Button(model.mode.rawValue) { model.run() }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.busy)
+                Button { model.run() } label: {
+                    // A plain accent capsule: .borderedProminent drew no label while the panel was inactive.
+                    Text(model.mode.rawValue)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 5)
+                        .background(Color.accentColor.opacity(model.busy ? 0.5 : 1), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(model.busy)
                 Spacer()
                 // Invisible: only carries the Esc shortcut. Clicking the mascot also collapses.
                 Button("") { model.onCollapse() }
@@ -573,6 +622,12 @@ func loadAnimation(_ name: String) -> LottieAnimation? {
 /// A still frame of the mascot, cropped to the dog, for the menu bar.
 @MainActor
 func mascotIcon(_ name: String, points: CGFloat = 20) -> NSImage? {
+    renderMascot(name, pixels: Int(points * 2)).map { NSImage(cgImage: $0, size: NSSize(width: points, height: points)) }
+}
+
+/// Renders the first frame of a mascot animation, cropped to the dog, as a square bitmap.
+@MainActor
+func renderMascot(_ name: String, pixels: Int) -> CGImage? {
     guard let animation = loadAnimation(name) else { return nil }
     let canvas = animation.size
     // The main-thread engine draws real sublayers, so CALayer.render(in:) can capture them offscreen.
@@ -593,7 +648,6 @@ func mascotIcon(_ name: String, points: CGFloat = 20) -> NSImage? {
     // The dog sits in the middle third of its canvas (same reason as the 2.4× zoom in MascotView).
     let side = canvas.width * 0.34
     let crop = CGRect(x: canvas.width * 0.495 - side / 2, y: canvas.height * 0.51 - side / 2, width: side, height: side)
-    let pixels = Int(points * 2)
     guard let ctx = CGContext(
         data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
@@ -607,9 +661,7 @@ func mascotIcon(_ name: String, points: CGFloat = 20) -> NSImage? {
     // Offscreen, Lottie centers its content on the layer's origin; move it back to the canvas center.
     ctx.translateBy(x: canvas.width / 2, y: canvas.height / 2)
     layer.render(in: ctx)
-    guard let image = ctx.makeImage() else { return nil }
-
-    return NSImage(cgImage: image, size: NSSize(width: points, height: points))
+    return ctx.makeImage()
 }
 
 // MARK: - Settings
@@ -690,6 +742,132 @@ final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+// MARK: - Services ("Fix with Roger" / "Translate with Roger" in any app)
+
+/// Handles the services declared under NSServices in Info.plist (see build.sh). macOS sends the
+/// selected text on a pasteboard and replaces the selection with what we write back.
+@MainActor
+final class ServiceProvider: NSObject {
+    let model: Model
+    init(model: Model) { self.model = model }
+
+    @objc func fixText(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        handle(pboard, mode: .fix, error: error)
+    }
+
+    @objc func translateText(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        handle(pboard, mode: .translate, error: error)
+    }
+
+    private func handle(_ pboard: NSPasteboard, mode: Mode, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        guard let selection = pboard.string(forType: .string),
+              !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            error.pointee = "Roger: no text selected." as NSString
+            return
+        }
+        guard !model.busy else {
+            error.pointee = "Roger is busy with another request." as NSString
+            return
+        }
+        // Keep the selection's leading/trailing whitespace; the engines return trimmed text.
+        let leading = selection.prefix { $0.isWhitespace || $0.isNewline }
+        let trailing = String(selection.reversed().prefix { $0.isWhitespace || $0.isNewline }.reversed())
+        let text = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // The service call is synchronous, so keep the main run loop turning (the dog animates,
+        // the request finishes) until the result is in. Info.plist allows up to 60 s.
+        var result: String?
+        var done = false
+        Task {
+            result = await model.process(text, mode: mode)
+            done = true
+        }
+        while !done {
+            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+        }
+        guard let result else {
+            error.pointee = "Roger: \(model.status)" as NSString
+            return
+        }
+        pboard.clearContents()
+        pboard.setString(String(leading) + result + trailing, forType: .string)
+    }
+}
+
+// MARK: - Chrome extension bridge (native messaging)
+
+/// Chrome starts Roger's executable as a native messaging host for the extension in
+/// chrome-extension/. That process only relays: it hands the text to the running Roger app
+/// through the same macOS service as the Services menu, so the dog animates as usual.
+enum ChromeBridge {
+    static let hostName = "com.yevgeniy.roger"
+    static let extensionID = "fdfpaeamnihckbkekghnilacaijgoimk"  // fixed by "key" in manifest.json
+
+    /// Chrome passes the caller's origin as the first argument.
+    static var isHostLaunch: Bool {
+        CommandLine.arguments.dropFirst().contains { $0.hasPrefix("chrome-extension://") }
+    }
+
+    /// Handles one request ({"mode": "fix"|"translate"|"copy", "text": …}) and exits.
+    static func serveOneMessage() -> Never {
+        let input = FileHandle.standardInput
+        let header = input.readData(ofLength: 4)
+        guard header.count == 4 else { exit(0) }
+        let length = header.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self))) }
+        let body = input.readData(ofLength: length)
+        let request = (try? JSONSerialization.jsonObject(with: body)) as? [String: String] ?? [:]
+        let text = request["text"] ?? ""
+
+        var reply: [String: String]
+        switch request["mode"] {
+        case "copy":
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            reply = ["text": text]
+        case let mode?:
+            let pasteboard = NSPasteboard.withUniqueName()
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            let service = mode == "translate" ? "Translate with Roger" : "Fix with Roger"
+            if NSPerformService(service, pasteboard), let result = pasteboard.string(forType: .string) {
+                reply = ["text": result]
+            } else {
+                reply = ["error": "Roger could not process the text. Check Roger's bubble for details."]
+            }
+            pasteboard.releaseGlobally()
+        case nil:
+            reply = ["error": "Bad request"]
+        }
+
+        let data = (try? JSONSerialization.data(withJSONObject: reply)) ?? Data("{}".utf8)
+        var size = UInt32(data.count).littleEndian
+        FileHandle.standardOutput.write(Data(bytes: &size, count: 4) + data)
+        exit(0)
+    }
+
+    /// Tells Chrome (and Chromium-based browsers that are installed) where Roger lives. Runs on
+    /// every launch, so the path follows the app if it moves, e.g. into /Applications.
+    static func registerHost() {
+        guard let executable = Bundle.main.executablePath else { return }
+        let manifest: [String: Any] = [
+            "name": hostName,
+            "description": "Roger grammar fixer and translator",
+            "path": executable,
+            "type": "stdio",
+            "allowed_origins": ["chrome-extension://\(extensionID)/"],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .withoutEscapingSlashes]) else { return }
+        let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        for browser in ["Google/Chrome", "Google/Chrome Beta", "Chromium", "BraveSoftware/Brave-Browser", "Arc/User Data"] {
+            let root = support.appendingPathComponent(browser)
+            guard FileManager.default.fileExists(atPath: root.path) else { continue }
+            let dir = root.appendingPathComponent("NativeMessagingHosts")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? data.write(to: dir.appendingPathComponent("\(hostName).json"))
+        }
+    }
+}
+
 // MARK: - App
 
 @MainActor
@@ -698,8 +876,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem!
     var settingsWindow: NSWindow?
     let model = Model()
+    lazy var services = ServiceProvider(model: model)
     private var dragStart: NSPoint?
     private var dragged = false
+    /// The app the user worked in before clicking Roger; its selection is what a click fixes.
+    private var lastActiveApp: NSRunningApplication?
+    private var askedForAccessibility = false
+    /// Set while a mascot click is being handled. The gesture can report one click twice, which
+    /// pasted the fixed text twice; later clicks are ignored until the first one finishes.
+    private var handlingClick = false
+    /// A first click waits here for the double-click interval before it counts as a single click.
+    private var pendingClick: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
@@ -723,6 +910,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let host = FirstClickHostingView(rootView: ContentView(model: model))
         host.sizingOptions = []  // Roger sets the window size itself, see resize(collapsed:).
         panel.contentView = host
+        ChromeBridge.registerHost()
+        trackActiveApp()
+        NSApp.servicesProvider = services
+        NSUpdateDynamicServices()
         installEnterKey()
         installEditShortcuts()
         installSelectionColor()
@@ -732,8 +923,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.onMascotDrag = { [weak self] in self?.mascotDragged() }
         model.onMascotRelease = { [weak self] in self?.mascotReleased() }
 
-        showAtBottomRight()
-        NSApp.activate(ignoringOtherApps: true)
+        installRightClick()
+        showCollapsedAtBottomRight()
     }
 
     static let expandedSize = NSSize(width: 524, height: 588)
@@ -749,6 +940,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                               width: size.width, height: size.height), display: true)
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Launch state: only the dog, in the bottom-right corner. Right-click it to open the bubble.
+    func showCollapsedAtBottomRight() {
+        let screen = NSScreen.main ?? NSScreen.screens[0]
+        let area = screen.visibleFrame
+        let margin: CGFloat = 16
+        let size = Self.collapsedSize
+        model.collapsed = true
+        panel.setFrame(NSRect(x: area.maxX - size.width - margin, y: area.minY + margin,
+                              width: size.width, height: size.height), display: true)
+        panel.orderFrontRegardless()
     }
 
     /// Switches between the full bubble and the mascot alone, keeping the mascot where it is
@@ -780,14 +983,160 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dragStart = now
     }
 
+    /// Single click: the dog says "Gav!". Double click: fix the selection in the last app.
     func mascotReleased() {
-        if !dragged {
-            // A click on the mascot also starts fresh.
-            model.reset()
-            resize(collapsed: !model.collapsed)
+        defer {
+            dragStart = nil
+            dragged = false
         }
-        dragStart = nil
-        dragged = false
+        guard !dragged else { return }
+        if let pending = pendingClick {
+            pending.cancel()
+            pendingClick = nil
+            guard !handlingClick else { return }
+            handlingClick = true
+            Task {
+                await fixSelection()
+                handlingClick = false
+            }
+            return
+        }
+        pendingClick = Task {
+            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+            guard !Task.isCancelled else { return }
+            pendingClick = nil
+            model.bark()
+        }
+    }
+
+    /// Right-click on the dog opens or closes the bubble and starts fresh. Right-clicks elsewhere
+    /// (for example in the text boxes) keep their normal menu.
+    private func installRightClick() {
+        NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+            guard let self, event.window === self.panel else { return event }
+            let width = self.panel.frame.width
+            let size = ContentView.mascotSize
+            let mascot = NSRect(x: width - 12 - ContentView.mascotTrailing - size, y: 12, width: size, height: size)
+            guard mascot.contains(event.locationInWindow) else { return event }
+            self.model.reset()
+            self.resize(collapsed: !self.model.collapsed)
+            return nil
+        }
+    }
+
+    /// Copies the selection in the app used last, fixes it and pastes the result over it.
+    private func fixSelection() async {
+        if !model.busy, let target = lastActiveApp, !target.isTerminated {
+            guard canSendKeys() else {
+                // Say why the selection was not fixed instead of failing silently.
+                model.reset()
+                model.status = "To fix selected text, turn on Roger in System Settings → Privacy & Security → "
+                    + "Accessibility. After an update, turn it off and on again."
+                model.mood = .error
+                resize(collapsed: false)
+                return
+            }
+            if let copied = await copySelection(from: target) {
+                await fixInPlace(copied.text, in: target, restoring: copied.clipboard)
+            }
+        }
+    }
+
+    // MARK: Fix the selection in another app
+
+    private func trackActiveApp() {
+        let mine = ProcessInfo.processInfo.processIdentifier
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != mine {
+            lastActiveApp = front
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier != mine else { return }
+            MainActor.assumeIsolated { self?.lastActiveApp = app }
+        }
+    }
+
+    /// Sending ⌘C/⌘V to other apps needs the Accessibility permission. Ask once per launch.
+    private func canSendKeys() -> Bool {
+        if AXIsProcessTrusted() { return true }
+        if !askedForAccessibility {
+            askedForAccessibility = true
+            let prompt = "AXTrustedCheckOptionPrompt" as CFString
+            _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+            // The prompt does not appear when an older build is already listed, so open the pane too.
+            if let pane = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(pane)
+            }
+        }
+        return false
+    }
+
+    /// Switches back to `app`, presses ⌘C and returns the copied text with the previous clipboard.
+    /// Returns nil (clipboard untouched) when nothing was selected.
+    private func copySelection(from app: NSRunningApplication) async -> (text: String, clipboard: [NSPasteboardItem])? {
+        let pasteboard = NSPasteboard.general
+        let saved = snapshot(pasteboard)
+        let before = pasteboard.changeCount
+        app.activate()
+        try? await Task.sleep(for: .milliseconds(150))
+        pressCommand(key: 8)  // C
+        for _ in 0..<15 where pasteboard.changeCount == before {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        guard pasteboard.changeCount != before else { return nil }
+        guard let text = pasteboard.string(forType: .string),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            restore(pasteboard, saved)
+            return nil
+        }
+        return (text, saved)
+    }
+
+    private func fixInPlace(_ selection: String, in app: NSRunningApplication, restoring saved: [NSPasteboardItem]) async {
+        let pasteboard = NSPasteboard.general
+        // Keep the selection's leading/trailing whitespace; the engines return trimmed text.
+        let leading = selection.prefix { $0.isWhitespace || $0.isNewline }
+        let trailing = String(selection.reversed().prefix { $0.isWhitespace || $0.isNewline }.reversed())
+        let text = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard let result = await model.process(text, mode: .fix) else {
+            restore(pasteboard, saved)
+            return
+        }
+        pasteboard.clearContents()
+        pasteboard.setString(String(leading) + result + trailing, forType: .string)
+        app.activate()
+        try? await Task.sleep(for: .milliseconds(150))
+        pressCommand(key: 9)  // V
+        // Give the app time to read the clipboard before putting the user's content back.
+        try? await Task.sleep(for: .milliseconds(500))
+        restore(pasteboard, saved)
+    }
+
+    private func pressCommand(key: CGKeyCode) {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        for isDown in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: isDown)
+            event?.flags = .maskCommand
+            event?.post(tap: .cghidEventTap)
+        }
+    }
+
+    private func snapshot(_ pasteboard: NSPasteboard) -> [NSPasteboardItem] {
+        (pasteboard.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+            }
+            return copy
+        }
+    }
+
+    private func restore(_ pasteboard: NSPasteboard, _ items: [NSPasteboardItem]) {
+        pasteboard.clearContents()
+        if !items.isEmpty { pasteboard.writeObjects(items) }
     }
 
     @objc func openSettings() {
@@ -941,6 +1290,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         NSApp.mainMenu = main
     }
+}
+
+if ChromeBridge.isHostLaunch {
+    ChromeBridge.serveOneMessage()
+}
+
+// `Roger --render-icons <dir>` writes the extension icons (16/32/48/128 px) from the mascot.
+if let flag = CommandLine.arguments.firstIndex(of: "--render-icons"), flag + 1 < CommandLine.arguments.count {
+    let dir = URL(fileURLWithPath: CommandLine.arguments[flag + 1])
+    MainActor.assumeIsolated {
+        for size in [16, 32, 48, 128] {
+            guard let image = renderMascot("mascot", pixels: size) else { continue }
+            let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+            try? png?.write(to: dir.appendingPathComponent("\(size).png"))
+        }
+    }
+    exit(0)
 }
 
 MainActor.assumeIsolated {

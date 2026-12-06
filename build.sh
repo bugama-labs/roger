@@ -31,11 +31,39 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSUIElement</key><true/>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Fix with Roger</string></dict>
+      <key>NSMessage</key><string>fixText</string>
+      <key>NSPortName</key><string>Roger</string>
+      <key>NSSendTypes</key><array><string>NSStringPboardType</string></array>
+      <key>NSReturnTypes</key><array><string>NSStringPboardType</string></array>
+      <key>NSRequiredContext</key><dict/>
+      <key>NSTimeout</key><string>60000</string>
+    </dict>
+    <dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Translate with Roger</string></dict>
+      <key>NSMessage</key><string>translateText</string>
+      <key>NSPortName</key><string>Roger</string>
+      <key>NSSendTypes</key><array><string>NSStringPboardType</string></array>
+      <key>NSReturnTypes</key><array><string>NSStringPboardType</string></array>
+      <key>NSRequiredContext</key><dict/>
+      <key>NSTimeout</key><string>60000</string>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$APP"
+# Sign with the stable local identity when it exists, so macOS keeps Roger's Accessibility
+# permission across rebuilds (an ad-hoc signature changes with every build).
+SIGN_ID="Roger Local Signing"
+if security find-certificate -c "$SIGN_ID" >/dev/null 2>&1; then
+  codesign --force --deep --sign "$SIGN_ID" "$APP"
+else
+  codesign --force --deep --sign - "$APP"
+fi
 echo "Built $APP"
 
 if [[ "${1:-}" == "install" ]]; then

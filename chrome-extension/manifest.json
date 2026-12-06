@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Roger",
+  "version": "1.0.0",
+  "description": "Fix or translate selected text with Roger, right from the context menu.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3R6sg9pn1ct86owMzk7uFUBf0zJujcu1pGuSewF/8CwDq9v72vDFw1H4Ne83HRYBc8Dor7G2ETy6XOrWUzuRgzVgGA5+82zdD/X2LZq5WJbRl5847MF0DHEgmtzFMEXaeu1RfO0zyvm9X3aAFfYiN7gmN3ZvSqPG86XEJYD782h97jluTwxDuTmu1PPmxr38OHmMznbhZ6WJlwX/mKesQQkRC/tvPNPdAzvOer4SUmoheSjuWgL97RXmbuVVa25wchPCtmRf4qMEWa3At4Q7LIT51tiDNhCIUnbAwFUkYc5Ncryagwg+z4774hodd2B4viUdJNlJGOyOrxoZ6unbBwIDAQAB",
+  "permissions": ["contextMenus", "nativeMessaging", "scripting", "activeTab"],
+  "background": { "service_worker": "background.js" },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}
