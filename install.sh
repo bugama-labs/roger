@@ -4,7 +4,8 @@
 set -euo pipefail
 
 REPO="yevgeniyo-ps/roger"
-DEST="${ROGER_DIR:-$HOME/code/roger}"
+# Where the source is kept between updates. A cache: if macOS clears it, the next run downloads it again.
+DEST="${ROGER_DIR:-$HOME/Library/Caches/Roger/source}"
 SIGN_ID="Roger Local Signing"
 
 step() { printf "\n\033[1m==> %s\033[0m\n" "$*"; }
@@ -27,10 +28,10 @@ if [[ -f "$SCRIPT_DIR/build.sh" && -d "$SCRIPT_DIR/.git" ]]; then
   DEST="$SCRIPT_DIR"
 fi
 if [[ -d "$DEST/.git" ]]; then
-  step "Updating the source in $DEST"
+  step "Updating the source"
   git -C "$DEST" pull --ff-only
 else
-  step "Downloading the source to $DEST"
+  step "Downloading the source"
   mkdir -p "$(dirname "$DEST")"
   if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
     gh repo clone "$REPO" "$DEST"

@@ -6,7 +6,7 @@ set -euo pipefail
 BUNDLE_ID="com.yevgeniy.roger"
 SIGN_ID="Roger Local Signing"
 APP="/Applications/Roger.app"
-SOURCE="${ROGER_DIR:-$HOME/code/roger}"
+CACHE="$HOME/Library/Caches/Roger"
 
 step() { printf "\n\033[1m==> %s\033[0m\n" "$*"; }
 ask() { local answer; read -r -p "$1 [y/N] " answer; [[ "$answer" =~ ^[Yy] ]]; }
@@ -37,8 +37,10 @@ if security find-certificate -c "$SIGN_ID" >/dev/null 2>&1 && ask "Delete the \"
   echo "Deleted."
 fi
 
-if [[ -d "$SOURCE/.git" ]] && ask "Delete the source folder $SOURCE?"; then
-  rm -rf "$SOURCE"
+step "Removing the downloaded source"
+rm -rf "$CACHE"
+if [[ -n "${ROGER_DIR:-}" && -d "$ROGER_DIR/.git" ]] && ask "Delete the source folder $ROGER_DIR?"; then
+  rm -rf "$ROGER_DIR"
   echo "Deleted."
 fi
 
