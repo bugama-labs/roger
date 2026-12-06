@@ -7,6 +7,10 @@
 A dog on your Mac that fixes your grammar. Select text in any app, double-click the dog, and the
 text is replaced with a correct, natural-sounding version.
 
+<p align="center">
+  <img src="docs/demo.png" width="760" alt="Select text, double-click the dog, and the text is fixed">
+</p>
+
 ## Install
 
 ```sh
