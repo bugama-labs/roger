@@ -22,7 +22,7 @@ Needs macOS 15+, [GitHub CLI](https://cli.github.com) and [Claude Code](https://
 | Dog | Action |
 |---|---|
 | Double-click | Fix selected text |
-| Right-click | Open window (Fix / Translate) |
+| Right-click | Opens a speech bubble above the dog with two tabs: **Fix** (paste text, get it corrected) and **Translate** (pick a language). Right-click again to close it. |
 | Click | Gav! |
 | Drag | Move |
 
