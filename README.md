@@ -52,3 +52,8 @@ Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 ```sh
 bash <(curl -fsSL https://raw.githubusercontent.com/bugama-labs/roger/main/uninstall.sh)
 ```
+
+## License
+
+[MIT](LICENSE). The dog animation (`Resources/mascot*.json`) is "Happy Dog" by Fabio from LottieFiles,
+under the [Lottie Simple License](Resources/MASCOT-LICENSE.md).
