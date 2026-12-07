@@ -41,7 +41,22 @@ enum Claude {
         return path.isEmpty ? nil : path
     }
 
-    static func run(_ text: String, systemPrompt: String) async throws -> String {
+    static let chatPrompt = """
+    You are Roger, a friendly assistant in a small chat bubble on the user's Mac. Answer \
+    concisely; use short paragraphs and simple markdown. Reply in the language the user writes in.
+    """
+
+    /// One turn of a bubble chat. The first turn creates the session, later turns resume it, so
+    /// Claude remembers the conversation.
+    static func chat(_ text: String, session: String, resume: Bool) async throws -> String {
+        try await run(text, systemPrompt: chatPrompt,
+                      session: [resume ? "--resume" : "--session-id", session], effort: "medium")
+    }
+
+    /// Runs `claude -p` with no tools, settings or MCP servers. Without `session` the request is
+    /// not saved (one-off fixes).
+    static func run(_ text: String, systemPrompt: String, session: [String]? = nil,
+                    effort: String = "low") async throws -> String {
         guard let claude = claudePath() else {
             throw NSError(domain: "Roger", code: 1, userInfo: [NSLocalizedDescriptionKey:
                 "Could not find the `claude` CLI. Install Claude Code and run `claude` once to log in."])
@@ -52,14 +67,13 @@ enum Claude {
             p.arguments = [
                 "-p",
                 "--model", "claude-opus-5-5",
-                "--effort", "low",
+                "--effort", effort,
                 "--setting-sources", "",
                 "--strict-mcp-config",
                 "--tools", "",
                 "--disable-slash-commands",
-                "--no-session-persistence",
                 "--system-prompt", systemPrompt,
-            ]
+            ] + (session ?? ["--no-session-persistence"])
             // Run in a neutral directory so no project CLAUDE.md is picked up.
             p.currentDirectoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
             let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
@@ -151,10 +165,18 @@ enum Engine: String, CaseIterable {
     case claude = "Claude", offline = "Offline (no AI service)"
 }
 
+struct ChatMessage: Identifiable {
+    let id = UUID()
+    let fromUser: Bool
+    let text: String
+}
+
 @MainActor
 final class Model: ObservableObject {
     @Published var input = ""
-    @Published var output = ""
+    @Published var messages: [ChatMessage] = []
+    /// The bubble chat's Claude session; nil until the first message.
+    private var session: String?
     @Published var status = ""
     @Published var busy = false
     @Published var mood = Mood.idle
@@ -183,14 +205,40 @@ final class Model: ObservableObject {
         }
     }
 
-    /// Fixes the input box.
-    func run() {
+    /// Sends the input box to the bubble chat. Each chat is one Claude session.
+    func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
+        guard engine == .claude else {
+            status = "Chat needs Claude. Switch the engine in the menu-bar menu."
+            mood = .error
+            settle(after: 4)
+            return
+        }
+        input = ""
+        messages.append(ChatMessage(fromUser: true, text: text))
+        let resume = session != nil
+        let id = session ?? UUID().uuidString
+        session = id
         Task {
-            guard let result = await process(text) else { return }
-            output = result
-            copy()
+            busy = true
+            defer { busy = false }
+            mood = .thinking
+            status = "Thinking…"
+            do {
+                let reply = try await Claude.chat(text, session: id, resume: resume)
+                // Ignore a reply that arrives after "New chat".
+                guard session == id else { return }
+                messages.append(ChatMessage(fromUser: false, text: reply))
+                status = ""
+                mood = .happy
+                settle(after: 2.5)
+            } catch {
+                if !resume, session == id { session = nil }
+                status = error.localizedDescription
+                mood = .error
+                settle(after: 4)
+            }
         }
     }
 
@@ -228,18 +276,18 @@ final class Model: ObservableObject {
         }
     }
 
-    /// Empties both boxes and resets the status and mood.
+    /// Starts a new chat: empties the conversation and the input box.
     func reset() {
         input = ""
-        output = ""
+        messages = []
+        session = nil
         status = ""
         if !busy { mood = .idle }
     }
 
-    func copy() {
-        guard !output.isEmpty else { return }
+    func copy(_ text: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(output, forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
         status = "Copied to clipboard"
     }
 
@@ -349,55 +397,37 @@ struct ContentView: View {
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { _ in model.onMascotDrag() }
                     .onEnded { _ in model.onMascotRelease() })
-                .help("Double-click: fix selected text · Right-click: open or close · Drag: move")
+                .help("Double-click: fix selected text · Right-click: chat with Claude · Drag: move")
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
     }
 
+    /// Right-click opens a chat with Claude. It continues until "New chat", also after closing.
     private var bubble: some View {
         VStack(alignment: .leading, spacing: 8) {
-            editor(text: $model.input, placeholder: "Paste text here… (Enter to fix, Shift+Enter for a new line)")
             HStack {
-                Button { model.run() } label: {
-                    // A plain accent capsule: .borderedProminent drew no label while the panel was inactive.
-                    Text("Fix")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 5)
-                        .background(Color.accentColor.opacity(model.busy ? 0.5 : 1), in: Capsule())
+                Text("Chat with Claude").font(.headline)
+                Spacer()
+                Button { model.reset() } label: {
+                    Image(systemName: "square.and.pencil")
+                        .padding(6)
+                        .glassSurface(in: Circle(), interactive: true)
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(model.busy)
-                Spacer()
-                // Invisible: only carries the Esc shortcut. Clicking the mascot also collapses.
+                .foregroundStyle(.secondary)
+                .disabled(model.messages.isEmpty)
+                .help("New chat")
+                // Invisible: only carries the Esc shortcut. Right-clicking the mascot also closes.
                 Button("") { model.onCollapse() }
                     .buttonStyle(.plain)
                     .keyboardShortcut(.escape, modifiers: [])
                     .frame(width: 0, height: 0)
                     .opacity(0)
             }
-            // The trailing inset keeps a column free for the copy icon, so right-to-left text
-            // (Hebrew, Arabic), which starts at the top-right, never runs under it.
-            editor(text: $model.output,
-                   placeholder: "Corrected text appears here",
-                   trailingInset: 34)
-                .overlay(alignment: .topTrailing) {
-                    if !model.output.isEmpty {
-                        Button { model.copy() } label: {
-                            Image(systemName: "doc.on.doc")
-                                .padding(6)
-                                .glassSurface(in: Circle(), interactive: true)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .keyboardShortcut("c", modifiers: [.command, .shift])
-                        .help("Copy (⇧⌘C)")
-                        .padding(6)
-                    }
-                }
+            conversation
+            editor(text: $model.input, placeholder: "Ask Claude… (Enter to send, Shift+Enter for a new line)")
+                .frame(height: 72)
             Text(model.status)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -407,6 +437,61 @@ struct ContentView: View {
         .padding(.bottom, 14)
         .frame(width: 500, height: 418)
         .glassSurface(in: BubbleShape())
+    }
+
+    private var conversation: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    if model.messages.isEmpty {
+                        Text("Ask anything. Roger keeps the conversation until you start a new chat.")
+                            .font(.callout)
+                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
+                    }
+                    ForEach(model.messages) { message in
+                        messageRow(message).id(message.id)
+                    }
+                    if model.busy {
+                        ProgressView().controlSize(.small)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id("typing")
+                    }
+                }
+                .padding(8)
+            }
+            .background(Color.primary.opacity(0.05))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.15)))
+            .onChange(of: model.messages.count) {
+                withAnimation { proxy.scrollTo(model.messages.last?.id, anchor: .bottom) }
+            }
+            .onChange(of: model.busy) {
+                if model.busy { withAnimation { proxy.scrollTo("typing", anchor: .bottom) } }
+            }
+        }
+    }
+
+    private func messageRow(_ message: ChatMessage) -> some View {
+        let markdown = (try? AttributedString(
+            markdown: message.text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(message.text)
+        return HStack {
+            if message.fromUser { Spacer(minLength: 60) }
+            Text(markdown)
+                .font(.system(size: 14))
+                .textSelection(.enabled)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(message.fromUser ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 12))
+                .contextMenu {
+                    Button("Copy") { model.copy(message.text) }
+                }
+            if !message.fromUser { Spacer(minLength: 60) }
+        }
     }
 
     @ViewBuilder
@@ -763,8 +848,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Right-click on the dog opens or closes the bubble and starts fresh. Right-clicks elsewhere
-    /// (for example in the text boxes) keep their normal menu.
+    /// Right-click on the dog opens or closes the chat bubble; the chat stays until "New chat".
+    /// Right-clicks elsewhere (for example in the text boxes) keep their normal menu.
     private func installRightClick() {
         NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
             guard let self, event.window === self.panel else { return event }
@@ -772,7 +857,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let size = ContentView.mascotSize
             let mascot = NSRect(x: width - 12 - ContentView.mascotTrailing - size, y: 12, width: size, height: size)
             guard mascot.contains(event.locationInWindow) else { return event }
-            self.model.reset()
             self.resize(collapsed: !self.model.collapsed)
             return nil
         }
@@ -783,7 +867,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !model.busy, let target = lastActiveApp, !target.isTerminated {
             guard canSendKeys() else {
                 // Say why the selection was not fixed instead of failing silently.
-                model.reset()
                 model.status = "To fix selected text, turn on Roger in System Settings → Privacy & Security → "
                     + "Accessibility. After an update, turn it off and on again."
                 model.mood = .error
@@ -893,7 +976,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !items.isEmpty { pasteboard.writeObjects(items) }
     }
 
-    /// Enter in the input box runs Fix; Shift+Enter still inserts a new line.
+    /// Enter in the input box sends the chat message; Shift+Enter still inserts a new line.
     /// A local monitor sees the key before the text view does, unlike SwiftUI's onKeyPress.
     private func installEnterKey() {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -903,9 +986,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                   event.window === self.panel,
                   let textView = self.panel.firstResponder as? NSTextView,
                   !textView.hasMarkedText(),  // let input methods (e.g. Japanese) confirm their text
-                  textView.string == self.model.input  // the input box, not the result box
+                  textView.isEditable  // the input box, not selectable chat text
             else { return event }
-            self.model.run()
+            self.model.send()
             return nil
         }
     }

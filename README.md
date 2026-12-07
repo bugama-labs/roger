@@ -22,7 +22,7 @@ Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 | Dog | Action |
 |---|---|
 | Double-click | Fix selected text |
-| Right-click | Opens a speech bubble above the dog: paste text, press Enter, get it corrected. Right-click again to close it. |
+| Right-click | Opens a chat with Claude in a speech bubble above the dog. The chat stays until you click New chat. Right-click again to close it. |
 | Click | Gav! |
 | Drag | Move |
 
