@@ -1,17 +1,31 @@
 # Roger
 
-A dog on your Mac that fixes your grammar and answers your questions. Select text in any app,
-double-click the dog, and the text is replaced with a correct, natural-sounding version.
+Your Claude, right here on your Mac. Roger is a small dog that sits on top of every window: ask it
+anything, or let it fix what you write in any app. No browser tab, no terminal, no coding session.
+
+## Ask Claude anything
+
+Right-click the dog to chat with Claude: a quick question, a word, an email reply. Past chats are
+in the clock menu.
+
+<p align="center">
+  <img src="docs/chat.png" width="760" alt="Right-click the dog to open a chat with Claude">
+</p>
+
+## Fix grammar in any app
+
+Select text and double-click the dog. The text is replaced with a correct, natural-sounding version.
 
 <p align="center">
   <img src="docs/demo.png" width="760" alt="Select text, double-click the dog, and the text is fixed">
 </p>
 
-Right-click the dog to chat with Claude about anything, not only grammar: a quick question, a
-word, an email reply. No terminal, no coding session: just ask.
+## Keep it out of the way
+
+Click the dog to shrink it to a dot, drag it anywhere, and click the dot to bring the dog back.
 
 <p align="center">
-  <img src="docs/chat.png" width="760" alt="Right-click the dog to open a chat with Claude">
+  <img src="docs/dot.png" width="760" alt="Click the dog to shrink it to a dot, drag it, click to bring it back">
 </p>
 
 ## Install
@@ -28,9 +42,9 @@ Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 
 | Dog | Action |
 |---|---|
+| Right-click | Chat with Claude. Right-click again to close. |
 | Double-click | Fix selected text |
-| Right-click | Opens a chat with Claude above the dog: ask anything. Past chats are in the clock menu. Right-click again to close it. |
-| Click | Shrinks to a dot. Click the dot to bring the dog back. |
+| Click | Shrink to a dot, or bring the dog back |
 | Drag | Move |
 
 ## Uninstall

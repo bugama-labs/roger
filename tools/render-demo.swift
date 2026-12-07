@@ -1,9 +1,10 @@
 // Renders docs/demo.png, the animated "how it works" picture in the README.
 //
 //   swiftc -swift-version 5 tools/render-demo.swift -o /tmp/render-demo
-//   /tmp/render-demo docs/roger.png docs/demo.png docs/chat.png
+//   /tmp/render-demo docs/roger.png docs/demo.png docs/chat.png docs/dot.png
 //
-// demo.png shows the double-click fix, chat.png the right-click chat. The dog comes from
+// demo.png shows the double-click fix, chat.png the right-click chat, dot.png the click-to-dot
+// and drag. The dog comes from
 // docs/roger.png (made by `Roger --render-readme`); the fixed text and the chat answer are real
 // Roger output (the answer shortened). The scenes are drawn with SwiftUI and saved as animated PNGs.
 
@@ -271,7 +272,103 @@ struct ChatView: View {
     }
 }
 
-/// The dog with its mood badge, shared by both scenes.
+// MARK: - Dot scene (click, drag, click)
+
+let dotLength = 7.0
+let dotStart = CGPoint(x: 560, y: 140)
+let dotEnd = CGPoint(x: 230, y: 140)
+let dogSize: CGFloat = 150
+let dotSize: CGFloat = 55  // the app's 44 pt dot next to its 120 pt dog, at this scale
+
+struct DotFrame {
+    var cursor: CGPoint
+    var clicks: [Double] = []
+    var label = ""
+    var labelOpacity = 0.0
+    var center = dotStart  // where the dog or dot is
+    var shrunk = 0.0  // 0 dog … 1 dot
+}
+
+func dotFrame(at t: Double) -> DotFrame {
+    let rest = CGPoint(x: 400, y: 215)
+    var f = DotFrame(cursor: rest)
+    func show(_ text: String, from: Double, to: Double) {
+        let o = min(ease((t - from) / 0.25), 1 - ease((t - to) / 0.3))
+        if o > 0 { f.label = text; f.labelOpacity = o }
+    }
+    show("Click", from: 1.0, to: 2.1)
+    show("Drag", from: 2.6, to: 4.1)
+    show("Click", from: 4.4, to: 5.6)
+    switch t {
+    case ..<0.4: break
+    case ..<1.2: f.cursor = lerp(rest, dotStart, ease((t - 0.4) / 0.8))
+    case ..<2.6:
+        f.cursor = dotStart
+        f.clicks = [(t - 1.3) / 0.35].filter { $0 >= 0 && $0 <= 1 }
+        f.shrunk = ease((t - 1.75) / 0.45)
+    case ..<4.1:
+        let p = ease((t - 2.6) / 1.5)
+        f.cursor = lerp(dotStart, dotEnd, p)
+        f.center = f.cursor
+        f.shrunk = 1
+    default:
+        f.cursor = dotEnd
+        f.center = dotEnd
+        f.clicks = [(t - 4.6) / 0.35].filter { $0 >= 0 && $0 <= 1 }
+        f.shrunk = 1 - ease((t - 5.0) / 0.5)
+    }
+    return f
+}
+
+struct DotView: View {
+    let frame: DotFrame
+    let dog: CGImage
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(white: 0.13)
+            ZStack {
+                DogView(dog: dog, mood: .idle)
+                    .frame(width: dogSize, height: dogSize)
+                    .scaleEffect(1 - frame.shrunk * (1 - dotSize / dogSize))
+                    .blur(radius: 4 * frame.shrunk)
+                    .opacity(1 - frame.shrunk)
+                Circle()
+                    .fill(Color(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255).gradient)
+                    .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+                    .frame(width: dotSize, height: dotSize)
+                    .scaleEffect(1 + (1 - frame.shrunk) * (dogSize / dotSize * 0.6 - 1))
+                    .blur(radius: 8 * (1 - frame.shrunk))
+                    .opacity(frame.shrunk)
+            }
+            .position(frame.center)
+            ForEach(Array(frame.clicks.enumerated()), id: \.offset) { _, p in
+                Circle()
+                    .stroke(Color.white.opacity(0.7 * (1 - p)), lineWidth: 2)
+                    .frame(width: 10 + 40 * p, height: 10 + 40 * p)
+                    .position(frame.cursor)
+            }
+            if frame.labelOpacity > 0 {
+                Text(frame.label)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor, in: Capsule())
+                    .opacity(frame.labelOpacity)
+                    .position(x: frame.cursor.x, y: frame.cursor.y - 100)
+            }
+            Image(systemName: "cursorarrow")
+                .font(.system(size: 22))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 1.5)
+                .position(x: frame.cursor.x + 6, y: frame.cursor.y + 10)
+        }
+        .frame(width: 760, height: 260)
+    }
+}
+
+/// The dog with its mood badge, shared by all scenes.
 struct DogView: View {
     let dog: CGImage
     let mood: Mood
@@ -296,9 +393,9 @@ struct DogView: View {
 // MARK: - Main
 
 let args = CommandLine.arguments
-guard args.count == 4,
+guard args.count == 5,
       let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil) else {
-    print("usage: render-demo <docs/roger.png> <demo.png> <chat.png>")
+    print("usage: render-demo <docs/roger.png> <demo.png> <chat.png> <dot.png>")
     exit(1)
 }
 let dogFrames = (0..<CGImageSourceGetCount(source)).compactMap { CGImageSourceCreateImageAtIndex(source, $0, nil) }
@@ -338,5 +435,9 @@ MainActor.assumeIsolated {
         dogClock += (f.mood == .thinking ? 1.2 : 0.5) / fps
         return AnyView(ChatView(frame: f, dog: dogFrame(dogClock)))
     }
-    exit(demo && chat ? 0 : 1)
+    let dot = render(args[4], seconds: dotLength) { time, dogClock in
+        dogClock += 0.5 / fps
+        return AnyView(DotView(frame: dotFrame(at: time), dog: dogFrame(dogClock)))
+    }
+    exit(demo && chat && dot ? 0 : 1)
 }
