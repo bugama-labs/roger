@@ -445,7 +445,7 @@ struct ContentView: View {
     static let mascotSize: CGFloat = 120
     static let mascotTrailing: CGFloat = 14
 
-    static let dotSize: CGFloat = 28
+    static let dotSize: CGFloat = 44
     /// The dog's main fur color, orange with Claude and gray offline.
     private var dotColor: Color {
         model.usesClaude ? Color(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255)
@@ -463,11 +463,14 @@ struct ContentView: View {
                 if !model.collapsed { bubble }
                 ZStack {
                     MascotView(mood: model.mood, claude: model.usesClaude, size: Self.mascotSize)
-                        .scaleEffect(model.shrinking ? 0.15 : 1)
+                        // Shrinks to about the dot's size, so the two blend into each other.
+                        .scaleEffect(model.shrinking ? Self.dotSize / Self.mascotSize : 1)
+                        .blur(radius: model.shrinking ? 4 : 0)
                         .opacity(model.shrinking ? 0 : 1)
                     dot
                         .frame(width: Self.dotSize, height: Self.dotSize)
-                        .scaleEffect(model.shrinking ? 1 : 0.4)
+                        .scaleEffect(model.shrinking ? 1 : Self.mascotSize / Self.dotSize * 0.6)
+                        .blur(radius: model.shrinking ? 0 : 8)
                         .opacity(model.shrinking ? 1 : 0)
                 }
                 // Same padding in both states, so the mascot does not shift when it toggles.
@@ -989,9 +992,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func shrinkToDot() {
         if !model.collapsed { resize(collapsed: true) }
-        withAnimation(.easeIn(duration: 0.25)) { model.shrinking = true }
+        withAnimation(.smooth(duration: 0.45)) { model.shrinking = true }
         Task {
-            try? await Task.sleep(for: .seconds(0.25))
+            try? await Task.sleep(for: .seconds(0.45))
             guard model.shrinking, !model.dot else { return }
             let frame = panel.frame
             let center = dogCenter(windowWidth: frame.width)
@@ -1011,7 +1014,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.collapsed = true
         panel.setFrame(NSRect(x: frame.midX - center.x, y: frame.midY - center.y,
                               width: size.width, height: size.height), display: true)
-        withAnimation(.spring(duration: 0.4, bounce: 0.4)) { model.shrinking = false }
+        withAnimation(.smooth(duration: 0.5, extraBounce: 0.15)) { model.shrinking = false }
     }
 
     /// Moves the window with the mouse, in screen coordinates so the moving view does not cause jitter.
