@@ -419,6 +419,24 @@ struct MascotView: View {
     }
 }
 
+/// A dog's nose: wide and rounded on top, narrowing to a soft point at the bottom.
+struct NoseShape: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.midX, y: r.maxY))
+        p.addCurve(to: CGPoint(x: r.minX, y: r.minY + r.height * 0.3),
+                   control1: CGPoint(x: r.minX + r.width * 0.3, y: r.maxY),
+                   control2: CGPoint(x: r.minX, y: r.minY + r.height * 0.65))
+        p.addCurve(to: CGPoint(x: r.maxX, y: r.minY + r.height * 0.3),
+                   control1: CGPoint(x: r.minX + r.width * 0.05, y: r.minY - r.height * 0.1),
+                   control2: CGPoint(x: r.maxX - r.width * 0.05, y: r.minY - r.height * 0.1))
+        p.addCurve(to: CGPoint(x: r.midX, y: r.maxY),
+                   control1: CGPoint(x: r.maxX, y: r.minY + r.height * 0.65),
+                   control2: CGPoint(x: r.maxX - r.width * 0.3, y: r.maxY))
+        return p
+    }
+}
+
 /// Speech bubble with a tail at the bottom-right, pointing straight down at the mascot's head.
 struct BubbleShape: Shape {
     var radius: CGFloat = 16
@@ -482,9 +500,22 @@ struct ContentView: View {
         }
     }
 
+    /// A fur-colored dot with only Roger's nose on it.
     private var dot: some View {
         Circle()
             .fill(dotColor.gradient)
+            .overlay {
+                NoseShape()
+                    .fill(Color(red: 0x37 / 255, green: 0x3C / 255, blue: 0x55 / 255))
+                    .overlay(alignment: .topLeading) {
+                        // A small shine, so it reads as a wet dog nose.
+                        Ellipse()
+                            .fill(.white.opacity(0.55))
+                            .frame(width: Self.dotSize * 0.13, height: Self.dotSize * 0.07)
+                            .offset(x: Self.dotSize * 0.09, y: Self.dotSize * 0.05)
+                    }
+                    .frame(width: Self.dotSize * 0.46, height: Self.dotSize * 0.32)
+            }
             .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
     }
 
