@@ -513,6 +513,8 @@ struct ContentView: View {
         .padding(12)
         .padding(.bottom, 14)
         .frame(width: Self.bubbleSize(large: model.large).width, height: Self.bubbleSize(large: model.large).height)
+        // A window-colored layer over the glass, so text behind the bubble does not show through.
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.75), in: BubbleShape())
         .glassSurface(in: BubbleShape())
     }
 
