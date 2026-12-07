@@ -30,7 +30,7 @@ Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 |---|---|
 | Double-click | Fix selected text |
 | Right-click | Opens a chat with Claude above the dog: ask anything. Past chats are in the clock menu. Right-click again to close it. |
-| Click | Gav! |
+| Click | Shrinks to a dot. Click the dot to bring the dog back. |
 | Drag | Move |
 
 ## Uninstall

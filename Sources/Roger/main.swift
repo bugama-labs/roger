@@ -219,7 +219,10 @@ final class Model: ObservableObject {
     @Published var busy = false
     @Published var mood = Mood.idle
     @Published var collapsed = false
-    @Published var barking = false
+    /// Roger is shrunk to a dot (a single click toggles it).
+    @Published var dot = false
+    /// Drives the shrink animation: the dog scales down while a dot of its color fades in.
+    @Published var shrinking = false
     @Published var engine: Engine {
         didSet { UserDefaults.standard.set(engine.rawValue, forKey: "engine") }
     }
@@ -345,15 +348,6 @@ final class Model: ObservableObject {
         }
     }
 
-    /// A single click on the dog: show "Gav!" for a moment.
-    func bark() {
-        barking = true
-        Task {
-            try? await Task.sleep(for: .seconds(1.2))
-            barking = false
-        }
-    }
-
     /// Starts a new chat: empties the conversation and the input box.
     func reset() {
         input = ""
@@ -378,7 +372,6 @@ final class Model: ObservableObject {
 struct MascotView: View {
     let mood: Mood
     var claude = false
-    var barking = false
     var size: CGFloat = 56
 
     private static let offline = loadAnimation("mascot")
@@ -401,20 +394,9 @@ struct MascotView: View {
             .scaleEffect(2.4)
             .frame(width: size, height: size)
             .overlay(alignment: .topTrailing) { badge.font(.system(size: size / 5)).offset(x: -size / 8, y: size / 8) }
-            .overlay(alignment: .topLeading) {
-                if barking {
-                    Text("Gav!")
-                        .font(.system(size: size / 7, weight: .bold, design: .rounded))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .glassSurface(in: Capsule())
-                        .transition(.scale(scale: 0.3, anchor: .bottomTrailing).combined(with: .opacity))
-                }
-            }
             // LottieView keeps its first animation; a new identity makes it load the other color.
             .id(claude)
             .animation(.spring(duration: 0.3), value: mood)
-            .animation(.spring(duration: 0.25, bounce: 0.5), value: barking)
     }
 
     @ViewBuilder
@@ -463,22 +445,44 @@ struct ContentView: View {
     static let mascotSize: CGFloat = 120
     static let mascotTrailing: CGFloat = 14
 
+    static let dotSize: CGFloat = 28
+    /// The dog's main fur color, orange with Claude and gray offline.
+    private var dotColor: Color {
+        model.usesClaude ? Color(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255)
+            : Color(red: 0x8F / 255, green: 0x99 / 255, blue: 0xA8 / 255)
+    }
+
     var body: some View {
-        VStack(alignment: .trailing, spacing: -6) {
-            if !model.collapsed { bubble }
-            MascotView(mood: model.mood, claude: model.usesClaude, barking: model.barking, size: Self.mascotSize)
+        if model.dot {
+            dot
+                .frame(width: Self.dotSize, height: Self.dotSize)
+                .mascotGestures(model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(alignment: .trailing, spacing: -6) {
+                if !model.collapsed { bubble }
+                ZStack {
+                    MascotView(mood: model.mood, claude: model.usesClaude, size: Self.mascotSize)
+                        .scaleEffect(model.shrinking ? 0.15 : 1)
+                        .opacity(model.shrinking ? 0 : 1)
+                    dot
+                        .frame(width: Self.dotSize, height: Self.dotSize)
+                        .scaleEffect(model.shrinking ? 1 : 0.4)
+                        .opacity(model.shrinking ? 1 : 0)
+                }
                 // Same padding in both states, so the mascot does not shift when it toggles.
                 .padding(.trailing, Self.mascotTrailing)
-                .contentShape(Rectangle())
-                // One gesture for clicks and drags; AppDelegate tells single from double clicks.
-                // Right-click is handled by an event monitor in AppDelegate.
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { _ in model.onMascotDrag() }
-                    .onEnded { _ in model.onMascotRelease() })
-                .help("Double-click: fix selected text · Right-click: chat with Claude · Drag: move")
+                .mascotGestures(model)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+    }
+
+    private var dot: some View {
+        Circle()
+            .fill(dotColor.gradient)
+            .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
     }
 
     /// Right-click opens a chat with Claude. It continues until "New chat", also after closing.
@@ -703,6 +707,16 @@ func renderMascot(_ name: String, pixels: Int, progress: Double = 0) -> CGImage?
 }
 
 extension View {
+    /// Clicks and drags on the dog (or its dot). One gesture for both; AppDelegate tells single
+    /// from double clicks. Right-click is handled by an event monitor in AppDelegate.
+    func mascotGestures(_ model: Model) -> some View {
+        contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { _ in model.onMascotDrag() }
+                .onEnded { _ in model.onMascotRelease() })
+            .help("Click: shrink to a dot · Double-click: fix selected text · Right-click: chat with Claude · Drag: move")
+    }
+
     /// Liquid Glass on macOS 26 and later; the frosted material on older systems.
     @ViewBuilder
     func glassSurface(in shape: some Shape, interactive: Bool = false) -> some View {
@@ -933,6 +947,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Switches between the full bubble and the mascot alone, keeping the mascot where it is
     /// (the window's bottom-right corner stays fixed).
     func resize(collapsed: Bool) {
+        if !collapsed && model.dot { growFromDot() }
         let size = collapsed ? Self.collapsedSize : expandedSize
         let old = panel.frame
         model.collapsed = collapsed
@@ -959,6 +974,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let root = panel.contentView, let input = find(root) {
             panel.makeFirstResponder(input)
         }
+    }
+
+    /// Where the dog's center sits in the window, from its bottom-left corner.
+    private func dogCenter(windowWidth: CGFloat) -> NSPoint {
+        let half = ContentView.mascotSize / 2
+        return NSPoint(x: windowWidth - 12 - ContentView.mascotTrailing - half, y: 12 + half)
+    }
+
+    /// Single click: the dog shrinks into a dot of its own color, or the dot grows back into the dog.
+    func toggleDot() {
+        if model.dot { growFromDot() } else { shrinkToDot() }
+    }
+
+    private func shrinkToDot() {
+        if !model.collapsed { resize(collapsed: true) }
+        withAnimation(.easeIn(duration: 0.25)) { model.shrinking = true }
+        Task {
+            try? await Task.sleep(for: .seconds(0.25))
+            guard model.shrinking, !model.dot else { return }
+            let frame = panel.frame
+            let center = dogCenter(windowWidth: frame.width)
+            let side = ContentView.dotSize + 16  // room for the shadow
+            model.dot = true
+            panel.setFrame(NSRect(x: frame.minX + center.x - side / 2, y: frame.minY + center.y - side / 2,
+                                  width: side, height: side), display: true)
+        }
+    }
+
+    /// Puts the dog back where the dot is, then grows it from the dot.
+    private func growFromDot() {
+        let frame = panel.frame
+        let size = Self.collapsedSize
+        let center = dogCenter(windowWidth: size.width)
+        model.dot = false
+        model.collapsed = true
+        panel.setFrame(NSRect(x: frame.midX - center.x, y: frame.midY - center.y,
+                              width: size.width, height: size.height), display: true)
+        withAnimation(.spring(duration: 0.4, bounce: 0.4)) { model.shrinking = false }
     }
 
     /// Moves the window with the mouse, in screen coordinates so the moving view does not cause jitter.
@@ -998,7 +1051,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
             guard !Task.isCancelled else { return }
             pendingClick = nil
-            model.bark()
+            toggleDot()
         }
     }
 
@@ -1007,6 +1060,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func installRightClick() {
         NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
             guard let self, event.window === self.panel else { return event }
+            if self.model.dot {
+                self.resize(collapsed: false)
+                return nil
+            }
             let width = self.panel.frame.width
             let size = ContentView.mascotSize
             let mascot = NSRect(x: width - 12 - ContentView.mascotTrailing - size, y: 12, width: size, height: size)
