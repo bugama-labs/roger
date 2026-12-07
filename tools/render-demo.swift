@@ -1,10 +1,11 @@
 // Renders docs/demo.png, the animated "how it works" picture in the README.
 //
 //   swiftc -swift-version 5 tools/render-demo.swift -o /tmp/render-demo
-//   /tmp/render-demo docs/roger.png docs/demo.png
+//   /tmp/render-demo docs/roger.png docs/demo.png docs/chat.png
 //
-// The dog comes from docs/roger.png (made by `Roger --render-readme`); the fixed texts are real
-// Roger output. The scene is drawn with SwiftUI and saved as an animated PNG.
+// demo.png shows the double-click fix, chat.png the right-click chat. The dog comes from
+// docs/roger.png (made by `Roger --render-readme`); the fixed text and the chat answer are real
+// Roger output (the answer shortened). The scenes are drawn with SwiftUI and saved as animated PNGs.
 
 import ImageIO
 import SwiftUI
@@ -103,7 +104,7 @@ struct DemoView: View {
                 .frame(width: 470, alignment: .leading)
                 .offset(x: 48, y: 106)
 
-            dogView
+            DogView(dog: dog, mood: frame.mood)
                 .frame(width: 150, height: 150)
                 .position(x: dogCenter.x, y: dogCenter.y)
 
@@ -145,19 +146,148 @@ struct DemoView: View {
         }
         return Text(text).font(.system(size: 18))
     }
+}
 
-    private var dogView: some View {
+// MARK: - Chat scene (right-click)
+
+let chatLength = 8.0
+let question = "How do I politely say I'll be 10 minutes late?"
+let answer = "Try: **\"Hi all, running about 10 minutes late. Sorry! Please go ahead and start without me.\"**\n\nSend it as early as possible, and keep it short."
+let chatDog = CGPoint(x: 668, y: 362)
+
+struct ChatFrame {
+    var cursor: CGPoint
+    var clicks: [Double] = []
+    var label: Double = 0
+    var open: Double = 0  // 0…1 bubble appearing
+    var typed = 0  // characters of the question in the input box
+    var sent = false
+    var answered = 0.0  // 0…1 answer fading in
+    var mood = Mood.idle
+}
+
+func chatFrame(at t: Double) -> ChatFrame {
+    let rest = CGPoint(x: 260, y: 380)
+    var f = ChatFrame(cursor: rest)
+    f.label = min(ease((t - 1.2) / 0.3), 1 - ease((t - 2.6) / 0.4))
+    switch t {
+    case ..<0.6: break
+    case ..<1.5: f.cursor = lerp(rest, chatDog, ease((t - 0.6) / 0.9))
+    default:
+        f.cursor = chatDog
+        f.clicks = [(t - 1.6) / 0.4].filter { $0 >= 0 && $0 <= 1 }
+        f.open = ease((t - 1.9) / 0.35)
+        f.typed = Int(Double(question.count) * min(max((t - 2.5) / 1.5, 0), 1))
+        f.sent = t >= 4.3
+        if f.sent && t < 5.5 { f.mood = .thinking }
+        if t >= 5.5 { f.mood = .happy; f.answered = ease((t - 5.5) / 0.4) }
+    }
+    return f
+}
+
+struct ChatView: View {
+    let frame: ChatFrame
+    let dog: CGImage
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(white: 0.13)
+            if frame.open > 0 {
+                bubble
+                    .scaleEffect(0.85 + 0.15 * frame.open, anchor: .bottomTrailing)
+                    .opacity(frame.open)
+                    .offset(x: 140, y: 18)
+            }
+            DogView(dog: dog, mood: frame.mood)
+                .frame(width: 130, height: 130)
+                .position(chatDog)
+            ForEach(Array(frame.clicks.enumerated()), id: \.offset) { _, p in
+                Circle()
+                    .stroke(Color.white.opacity(0.7 * (1 - p)), lineWidth: 2)
+                    .frame(width: 10 + 40 * p, height: 10 + 40 * p)
+                    .position(frame.cursor)
+            }
+            if frame.label > 0 {
+                Text("Right-click")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor, in: Capsule())
+                    .opacity(frame.label)
+                    .position(x: chatDog.x - 130, y: chatDog.y + 10)
+            }
+            Image(systemName: "cursorarrow")
+                .font(.system(size: 22))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 1.5)
+                .position(x: frame.cursor.x + 6, y: frame.cursor.y + 10)
+        }
+        .frame(width: 760, height: 440)
+    }
+
+    private var bubble: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Chat with Claude")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+            VStack(spacing: 8) {
+                if frame.sent {
+                    message(question, fromUser: true)
+                }
+                if frame.answered > 0 {
+                    message(answer, fromUser: false).opacity(frame.answered)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            Text(frame.sent ? "" : String(question.prefix(frame.typed)))
+                .font(.system(size: 13))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .padding(.horizontal, 8)
+                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .padding(12)
+        .frame(width: 580, height: 270)
+        .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.1)))
+    }
+
+    private func message(_ text: String, fromUser: Bool) -> some View {
+        HStack {
+            if fromUser { Spacer(minLength: 60) }
+            Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
+                .font(.system(size: 13))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(fromUser ? Color.accentColor.opacity(0.45) : Color.white.opacity(0.09),
+                            in: RoundedRectangle(cornerRadius: 12))
+            if !fromUser { Spacer(minLength: 60) }
+        }
+    }
+}
+
+/// The dog with its mood badge, shared by both scenes.
+struct DogView: View {
+    let dog: CGImage
+    let mood: Mood
+
+    var body: some View {
         Image(decorative: dog, scale: 1)
             .resizable()
             .overlay(alignment: .topTrailing) {
-                switch frame.mood {
+                switch mood {
                 case .idle: EmptyView()
                 case .thinking:
                     Image(systemName: "ellipsis.bubble.fill").foregroundStyle(.yellow)
-                        .font(.system(size: 28)).offset(x: -14, y: 14)
+                        .font(.system(size: 26)).offset(x: -12, y: 12)
                 case .happy:
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                        .font(.system(size: 28)).offset(x: -14, y: 14)
+                        .font(.system(size: 26)).offset(x: -12, y: 12)
                 }
             }
     }
@@ -166,31 +296,47 @@ struct DemoView: View {
 // MARK: - Main
 
 let args = CommandLine.arguments
-guard args.count == 3,
+guard args.count == 4,
       let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil) else {
-    print("usage: render-demo <docs/roger.png> <out.png>")
+    print("usage: render-demo <docs/roger.png> <demo.png> <chat.png>")
     exit(1)
 }
 let dogFrames = (0..<CGImageSourceGetCount(source)).compactMap { CGImageSourceCreateImageAtIndex(source, $0, nil) }
 let dogFrameDuration = 2 / 29.97  // docs/roger.png holds every second frame of the animation
 
-MainActor.assumeIsolated {
-    let total = Int(sceneLength * Double(scenes.count) * fps)
-    let out = URL(fileURLWithPath: args[2]) as CFURL
-    guard let file = CGImageDestinationCreateWithURL(out, "public.png" as CFString, total, nil) else { exit(1) }
+/// Writes an animated PNG of `seconds` at `fps`; `draw` gets the time and how far the dog has played.
+@MainActor
+func render(_ path: String, seconds: Double, draw: (Double, inout Double) -> AnyView) -> Bool {
+    let total = Int(seconds * fps)
+    let out = URL(fileURLWithPath: path) as CFURL
+    guard let file = CGImageDestinationCreateWithURL(out, "public.png" as CFString, total, nil) else { return false }
     CGImageDestinationSetProperties(file, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: 0]] as CFDictionary)
     let timing = [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: 1 / fps]] as CFDictionary
-
     var dogClock = 0.0
     for i in 0..<total {
-        var f = frame(at: Double(i) / fps)
-        // The dog moves faster while thinking, like in the app (1.2× instead of 0.5×).
-        dogClock += (f.mood == .thinking ? 1.2 : 0.5) / fps
-        f.dogTime = dogClock
-        let dog = dogFrames[Int(f.dogTime / dogFrameDuration) % dogFrames.count]
-        let renderer = ImageRenderer(content: DemoView(frame: f, dog: dog))
+        let renderer = ImageRenderer(content: draw(Double(i) / fps, &dogClock))
         renderer.scale = 1
         if let image = renderer.cgImage { CGImageDestinationAddImage(file, image, timing) }
     }
-    exit(CGImageDestinationFinalize(file) ? 0 : 1)
+    return CGImageDestinationFinalize(file)
+}
+
+func dogFrame(_ clock: Double) -> CGImage {
+    dogFrames[Int(clock / dogFrameDuration) % dogFrames.count]
+}
+
+MainActor.assumeIsolated {
+    let demo = render(args[2], seconds: sceneLength * Double(scenes.count)) { time, dogClock in
+        var f = frame(at: time)
+        // The dog moves faster while thinking, like in the app (1.2× instead of 0.5×).
+        dogClock += (f.mood == .thinking ? 1.2 : 0.5) / fps
+        f.dogTime = dogClock
+        return AnyView(DemoView(frame: f, dog: dogFrame(dogClock)))
+    }
+    let chat = render(args[3], seconds: chatLength) { time, dogClock in
+        let f = chatFrame(at: time)
+        dogClock += (f.mood == .thinking ? 1.2 : 0.5) / fps
+        return AnyView(ChatView(frame: f, dog: dogFrame(dogClock)))
+    }
+    exit(demo && chat ? 0 : 1)
 }

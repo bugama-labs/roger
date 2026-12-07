@@ -7,6 +7,12 @@ text is replaced with a correct, natural-sounding version.
   <img src="docs/demo.png" width="760" alt="Select text, double-click the dog, and the text is fixed">
 </p>
 
+Right-click the dog to chat with Claude.
+
+<p align="center">
+  <img src="docs/chat.png" width="760" alt="Right-click the dog to open a chat with Claude">
+</p>
+
 ## Install
 
 ```sh
