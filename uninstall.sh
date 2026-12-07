@@ -1,6 +1,6 @@
 #!/bin/bash
 # Removes Roger from this Mac. Run it from a checkout (./uninstall.sh) or without one:
-#   bash <(curl -fsSL https://raw.githubusercontent.com/yevgeniyo-ps/roger/main/uninstall.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/bugama-labs/roger/main/uninstall.sh)
 set -euo pipefail
 
 BUNDLE_ID="com.yevgeniy.roger"

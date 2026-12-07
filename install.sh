@@ -1,9 +1,9 @@
 #!/bin/bash
 # Installs or updates Roger in one go. Run it from a checkout (./install.sh) or without one:
-#   bash <(curl -fsSL https://raw.githubusercontent.com/yevgeniyo-ps/roger/main/install.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/bugama-labs/roger/main/install.sh)
 set -euo pipefail
 
-REPO="yevgeniyo-ps/roger"
+REPO="bugama-labs/roger"
 # Where the source is kept between updates. A cache: if macOS clears it, the next run downloads it again.
 DEST="${ROGER_DIR:-$HOME/Library/Caches/Roger/source}"
 SIGN_ID="Roger Local Signing"

@@ -31,7 +31,7 @@ Click the dog to shrink it to a dot, drag it anywhere, and click the dot to brin
 ## Install
 
 ```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/yevgeniyo-ps/roger/main/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/bugama-labs/roger/main/install.sh)
 ```
 
 Then turn on Roger in the Accessibility settings window that opens. Run the same command to update.
@@ -50,5 +50,5 @@ Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 ## Uninstall
 
 ```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/yevgeniyo-ps/roger/main/uninstall.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/bugama-labs/roger/main/uninstall.sh)
 ```
