@@ -208,9 +208,9 @@ final class Model: ObservableObject {
     @Published var messages: [ChatMessage] = []
     /// Past chats, newest first.
     @Published var history = ChatStore.load()
-    /// The bigger bubble, toggled by the expand button.
-    @Published var large = UserDefaults.standard.bool(forKey: "large") {
-        didSet { UserDefaults.standard.set(large, forKey: "large") }
+    /// The extra-large bubble, toggled by the expand button.
+    @Published var large = UserDefaults.standard.bool(forKey: "extraLarge") {
+        didSet { UserDefaults.standard.set(large, forKey: "extraLarge") }
     }
     var onResize: () -> Void = {}
     /// The bubble chat's Claude session; nil until the first message.
@@ -518,8 +518,12 @@ struct ContentView: View {
         .glassSurface(in: BubbleShape())
     }
 
+    /// The bubble's size, kept small enough that the window (bubble, dog and margins) fits the screen.
     static func bubbleSize(large: Bool) -> CGSize {
-        large ? CGSize(width: 820, height: 640) : CGSize(width: 500, height: 418)
+        let wanted = large ? CGSize(width: 1160, height: 820) : CGSize(width: 820, height: 640)
+        guard let area = NSScreen.main?.visibleFrame else { return wanted }
+        return CGSize(width: min(wanted.width, area.width - 24 - 32),
+                      height: min(wanted.height, area.height - 138 - 32))
     }
 
     private func headerButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
