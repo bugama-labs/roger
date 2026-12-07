@@ -165,16 +165,54 @@ enum Engine: String, CaseIterable {
     case claude = "Claude", offline = "Offline (no AI service)"
 }
 
-struct ChatMessage: Identifiable {
-    let id = UUID()
+struct ChatMessage: Identifiable, Codable {
+    var id = UUID()
     let fromUser: Bool
     let text: String
+}
+
+/// A saved bubble chat. `id` is its Claude session ID.
+struct Conversation: Identifiable, Codable {
+    let id: String
+    var title: String
+    var updated: Date
+    var messages: [ChatMessage]
+}
+
+/// Past chats, kept in ~/Library/Application Support/Roger/chats.json.
+enum ChatStore {
+    static let limit = 50
+    static var url: URL {
+        URL.applicationSupportDirectory.appending(path: "Roger/chats.json")
+    }
+
+    static func load() -> [Conversation] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([Conversation].self, from: data)) ?? []
+    }
+
+    static func save(_ chats: [Conversation]) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(Array(chats.prefix(limit))) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
 }
 
 @MainActor
 final class Model: ObservableObject {
     @Published var input = ""
     @Published var messages: [ChatMessage] = []
+    /// Past chats, newest first.
+    @Published var history = ChatStore.load()
+    /// The bigger bubble, toggled by the expand button.
+    @Published var large = UserDefaults.standard.bool(forKey: "large") {
+        didSet { UserDefaults.standard.set(large, forKey: "large") }
+    }
+    var onResize: () -> Void = {}
     /// The bubble chat's Claude session; nil until the first message.
     private var session: String?
     @Published var status = ""
@@ -226,10 +264,12 @@ final class Model: ObservableObject {
             mood = .thinking
             status = "Thinking…"
             do {
-                let reply = try await Claude.chat(text, session: id, resume: resume)
-                // Ignore a reply that arrives after "New chat".
+                let answer = try await reply(to: text, session: id, resume: resume)
+                // Ignore a reply that arrives after "New chat" or opening another chat.
                 guard session == id else { return }
-                messages.append(ChatMessage(fromUser: false, text: reply))
+                messages.append(ChatMessage(fromUser: false, text: answer.text))
+                session = answer.session
+                remember()
                 status = ""
                 mood = .happy
                 settle(after: 2.5)
@@ -240,6 +280,44 @@ final class Model: ObservableObject {
                 settle(after: 4)
             }
         }
+    }
+
+    /// Sends one chat turn. Claude Code deletes old sessions after a while; if an old chat can no
+    /// longer be resumed, it continues in a new session that gets the transcript instead.
+    private func reply(to text: String, session id: String, resume: Bool) async throws -> (text: String, session: String) {
+        do {
+            return (try await Claude.chat(text, session: id, resume: resume), id)
+        } catch where resume && error.localizedDescription.contains("No conversation found") {
+            let transcript = messages.dropLast().map { ($0.fromUser ? "User: " : "Assistant: ") + $0.text }
+                .joined(separator: "\n\n")
+            let fresh = UUID().uuidString
+            let prompt = "Earlier conversation:\n\n\(transcript)\n\nContinue it. New message:\n\n\(text)"
+            return (try await Claude.chat(prompt, session: fresh, resume: false), fresh)
+        }
+    }
+
+    /// Saves the current chat at the top of the history.
+    private func remember() {
+        guard let session, let first = messages.first(where: \.fromUser) else { return }
+        let old = history.firstIndex { $0.id == session || $0.messages.first?.id == first.id }
+        if let old { history.remove(at: old) }
+        let title = first.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? first.text
+        history.insert(Conversation(id: session, title: String(title.prefix(60)), updated: Date(), messages: messages), at: 0)
+        ChatStore.save(history)
+    }
+
+    /// Opens a past chat; the next message continues its Claude session.
+    func open(_ chat: Conversation) {
+        guard !busy else { return }
+        session = chat.id
+        messages = chat.messages
+        input = ""
+        status = ""
+    }
+
+    func clearHistory() {
+        history = []
+        ChatStore.save(history)
     }
 
     /// Fixes one text with the current engine, updating mood and status. Shared by the bubble,
@@ -409,15 +487,14 @@ struct ContentView: View {
             HStack {
                 Text("Chat with Claude").font(.headline)
                 Spacer()
-                Button { model.reset() } label: {
-                    Image(systemName: "square.and.pencil")
-                        .padding(6)
-                        .glassSurface(in: Circle(), interactive: true)
+                historyMenu
+                headerButton("square.and.pencil", help: "New chat") { model.reset() }
+                    .disabled(model.messages.isEmpty)
+                headerButton(model.large ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                             help: model.large ? "Smaller window" : "Bigger window") {
+                    model.large.toggle()
+                    model.onResize()
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .disabled(model.messages.isEmpty)
-                .help("New chat")
                 // Invisible: only carries the Esc shortcut. Right-clicking the mascot also closes.
                 Button("") { model.onCollapse() }
                     .buttonStyle(.plain)
@@ -435,8 +512,57 @@ struct ContentView: View {
         }
         .padding(12)
         .padding(.bottom, 14)
-        .frame(width: 500, height: 418)
+        .frame(width: Self.bubbleSize(large: model.large).width, height: Self.bubbleSize(large: model.large).height)
         .glassSurface(in: BubbleShape())
+    }
+
+    static func bubbleSize(large: Bool) -> CGSize {
+        large ? CGSize(width: 820, height: 640) : CGSize(width: 500, height: 418)
+    }
+
+    private func headerButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: 16, height: 16)
+                .padding(6)
+                .glassSurface(in: Circle(), interactive: true)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(help)
+    }
+
+    /// Past chats, newest first. Picking one continues it.
+    private var historyMenu: some View {
+        Menu {
+            if model.history.isEmpty {
+                Text("No past chats")
+            }
+            ForEach(model.history) { chat in
+                Button {
+                    model.open(chat)
+                } label: {
+                    Text(chat.title)
+                    Text(chat.updated.formatted(.relative(presentation: .named)))
+                }
+            }
+            if !model.history.isEmpty {
+                Divider()
+                Button("Clear History", role: .destructive) { model.clearHistory() }
+            }
+        } label: {
+            Image(systemName: "clock.arrow.circlepath")
+                .frame(width: 16, height: 16)
+                .padding(6)
+                .glassSurface(in: Circle(), interactive: true)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .foregroundStyle(.secondary)
+        .disabled(model.busy)
+        .help("Past chats")
     }
 
     private var conversation: some View {
@@ -759,6 +885,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installSelectionColor()
         model.onCollapse = { [weak self] in self?.resize(collapsed: true) }
         model.onExpand = { [weak self] in self?.resize(collapsed: false) }
+        model.onResize = { [weak self] in self?.resize(collapsed: false) }
         model.onMascotDrag = { [weak self] in self?.mascotDragged() }
         model.onMascotRelease = { [weak self] in self?.mascotReleased() }
 
@@ -766,14 +893,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showCollapsedAtBottomRight()
     }
 
-    static let expandedSize = NSSize(width: 524, height: 556)
+    /// The bubble plus the dog under it and the margins around them.
+    var expandedSize: NSSize {
+        let bubble = ContentView.bubbleSize(large: model.large)
+        return NSSize(width: bubble.width + 24, height: bubble.height + 138)
+    }
     static let collapsedSize = NSSize(width: 158, height: 144)
 
     func showAtBottomRight() {
         let screen = NSScreen.main ?? NSScreen.screens[0]
         let area = screen.visibleFrame
         let margin: CGFloat = 16
-        let size = Self.expandedSize
+        let size = expandedSize
         model.collapsed = false
         panel.setFrame(NSRect(x: area.maxX - size.width - margin, y: area.minY + margin,
                               width: size.width, height: size.height), display: true)
@@ -796,14 +927,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Switches between the full bubble and the mascot alone, keeping the mascot where it is
     /// (the window's bottom-right corner stays fixed).
     func resize(collapsed: Bool) {
-        let size = collapsed ? Self.collapsedSize : Self.expandedSize
+        let size = collapsed ? Self.collapsedSize : expandedSize
         let old = panel.frame
         model.collapsed = collapsed
-        panel.setFrame(NSRect(x: old.maxX - size.width, y: old.minY,
-                              width: size.width, height: size.height), display: true)
+        var frame = NSRect(x: old.maxX - size.width, y: old.minY, width: size.width, height: size.height)
+        // A big bubble can reach past the screen's left or top edge; move it back inside.
+        if let area = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            frame.origin.x = max(frame.minX, area.minX)
+            frame.origin.y = min(frame.minY, area.maxY - frame.height)
+        }
+        panel.setFrame(frame, display: true)
         if !collapsed {
             panel.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
+            // Put the cursor in the message box once SwiftUI has laid out the bubble.
+            DispatchQueue.main.async { [weak self] in self?.focusInput() }
+        }
+    }
+
+    private func focusInput() {
+        func find(_ view: NSView) -> NSTextView? {
+            if let textView = view as? NSTextView, textView.isEditable { return textView }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        if let root = panel.contentView, let input = find(root) {
+            panel.makeFirstResponder(input)
         }
     }
 
