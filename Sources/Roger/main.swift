@@ -644,15 +644,20 @@ func loadAnimation(_ name: String) -> LottieAnimation? {
 
 /// A still frame of the mascot, cropped to the dog, for the menu bar.
 @MainActor
-/// The menu-bar icon: a dot in the dog's fur color, orange with Claude and gray offline.
-func menuBarDot(claude: Bool) -> NSImage {
+/// The menu-bar icon, like Fusion's: a white italic R on a rounded square in the dog's fur color,
+/// orange with Claude and gray offline. In color, so not a template image.
+func menuBarIcon(claude: Bool) -> NSImage {
     let color = claude ? NSColor(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255, alpha: 1)
         : NSColor(red: 0x8F / 255, green: 0x99 / 255, blue: 0xA8 / 255, alpha: 1)
-    let side: CGFloat = 18, diameter: CGFloat = 14
+    let side: CGFloat = 22, square: CGFloat = 18
     return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+        let box = NSRect(x: (side - square) / 2, y: (side - square) / 2, width: square, height: square)
         color.setFill()
-        NSBezierPath(ovalIn: NSRect(x: (side - diameter) / 2, y: (side - diameter) / 2,
-                                    width: diameter, height: diameter)).fill()
+        NSBezierPath(roundedRect: box, xRadius: 4.5, yRadius: 4.5).fill()
+        let font = NSFontManager.shared.convert(.systemFont(ofSize: 13, weight: .bold), toHaveTrait: .italicFontMask)
+        let letter = NSAttributedString(string: "R", attributes: [.font: font, .foregroundColor: NSColor.white])
+        let size = letter.size()
+        letter.draw(at: NSPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2))
         return true
     }
 }
@@ -1308,7 +1313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func selectEngine(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let engine = Engine(rawValue: raw) {
             model.engine = engine
-            statusItem.button?.image = menuBarDot(claude: engine == .claude)
+            statusItem.button?.image = menuBarIcon(claude: engine == .claude)
         }
     }
 
@@ -1337,7 +1342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = menuBarDot(claude: model.usesClaude)
+        statusItem.button?.image = menuBarIcon(claude: model.usesClaude)
         statusItem.button?.setAccessibilityLabel("Roger")
         let menu = NSMenu()
         menu.addItem(withTitle: "Chat with Claude", action: #selector(togglePanel), keyEquivalent: "").target = self

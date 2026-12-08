@@ -4,7 +4,7 @@
 //   /tmp/render-demo docs/roger.png docs/demo.png docs/chat.png
 //
 // demo.png shows the fix (the dog appears next to selected text, one click fixes it) and
-// chat.png the chat from the menu-bar dot. The dog comes from
+// chat.png the chat from the menu-bar icon. The dog comes from
 // docs/roger.png (made by `Roger --render-readme`); the fixed text and the chat answer are real
 // Roger output (the answer shortened). The scenes are drawn with SwiftUI and saved as animated PNGs.
 
@@ -156,14 +156,14 @@ struct DemoView: View {
     }
 }
 
-// MARK: - Chat scene (menu-bar dot → Chat with Claude)
+// MARK: - Chat scene (menu-bar icon → Chat with Claude)
 
 let chatLength = 9.0
 let question = "How do I politely say I'll be 10 minutes late?"
 let answer = "Try: **\"Hi all, running about 10 minutes late. Sorry! Please go ahead and start without me.\"**\n\nSend it as early as possible, and keep it short."
 let chatDog = CGPoint(x: 668, y: 372)
 
-let menuDot = CGPoint(x: 650, y: 13)
+let menuIcon = CGPoint(x: 650, y: 13)
 let menuItem = CGPoint(x: 540, y: 44)
 
 struct ChatFrame {
@@ -182,11 +182,11 @@ func chatFrame(at t: Double) -> ChatFrame {
     var f = ChatFrame(cursor: rest)
     switch t {
     case ..<0.5: break
-    case ..<1.4: f.cursor = lerp(rest, menuDot, ease((t - 0.5) / 0.9))
-    case ..<1.9:  // click the dot
-        f.cursor = menuDot
+    case ..<1.4: f.cursor = lerp(rest, menuIcon, ease((t - 0.5) / 0.9))
+    case ..<1.9:  // click the icon
+        f.cursor = menuIcon
         f.clicks = [(t - 1.4) / 0.4].filter { $0 <= 1 }
-    case ..<2.6: f.cursor = lerp(menuDot, menuItem, ease((t - 1.9) / 0.5))
+    case ..<2.6: f.cursor = lerp(menuIcon, menuItem, ease((t - 1.9) / 0.5))
     default:  // choose "Chat with Claude", then ask
         f.cursor = menuItem
         f.clicks = [(t - 2.6) / 0.4].filter { $0 <= 1 }
@@ -219,7 +219,7 @@ struct ChatView: View {
                     .position(chatDog)
             }
             if frame.menu > 0 {
-                menu.opacity(frame.menu).offset(x: menuDot.x - 170, y: 28)
+                menu.opacity(frame.menu).offset(x: menuIcon.x - 170, y: 28)
             }
             ForEach(Array(frame.clicks.enumerated()), id: \.offset) { _, p in
                 Circle()
@@ -239,10 +239,11 @@ struct ChatView: View {
     private var menuBar: some View {
         ZStack(alignment: .topLeading) {
             Rectangle().fill(Color(white: 0.2)).frame(width: 760, height: 26)
-            Circle()
+            RoundedRectangle(cornerRadius: 4.5)
                 .fill(Color(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255))
-                .frame(width: 14, height: 14)
-                .position(menuDot)
+                .frame(width: 18, height: 18)
+                .overlay(Text("R").font(.system(size: 13, weight: .bold).italic()).foregroundStyle(.white))
+                .position(menuIcon)
             Text("Wed 12:40")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.white.opacity(0.85))

@@ -1,12 +1,12 @@
 # Roger
 
 Your Claude, right here on your Mac. Roger is a small dog that appears next to the text you select
-in any app and fixes it with one click. Ask it anything from the orange dot in the menu bar. No browser tab, no
+in any app and fixes it with one click. Ask it anything from the orange R in the menu bar. No browser tab, no
 terminal, no coding session.
 
 ## Ask Claude anything
 
-Click the orange dot in the menu bar and choose **Chat with Claude**: a quick question, a word, an email
+Click the orange R in the menu bar and choose **Chat with Claude**: a quick question, a word, an email
 reply. Past chats are in the clock menu.
 
 <p align="center">
@@ -39,8 +39,8 @@ Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 |---|---|
 | Select text in any app | The dog appears next to it |
 | Click the dog | Fix the selected text |
-| Orange dot in the menu bar → Chat with Claude | Open or close the chat |
-| Orange dot → Engine | Claude, or Offline: the macOS spelling and grammar checker |
+| Orange R in the menu bar → Chat with Claude | Open or close the chat |
+| Orange R → Engine | Claude, or Offline: the macOS spelling and grammar checker |
 
 ## Uninstall
 
