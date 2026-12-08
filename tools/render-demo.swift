@@ -1,12 +1,11 @@
 // Renders docs/demo.png, the animated "how it works" picture in the README.
 //
 //   swiftc -swift-version 5 tools/render-demo.swift -o /tmp/render-demo
-//   /tmp/render-demo docs/roger.png docs/demo.png docs/chat.png
+//   /tmp/render-demo docs/roger.png docs/demo.png
 //
-// demo.png shows the fix (the dog appears next to selected text, one click fixes it) and
-// chat.png the chat from the menu-bar icon. The dog comes from
-// docs/roger.png (made by `Roger --render-readme`); the fixed text and the chat answer are real
-// Roger output (the answer shortened). The scenes are drawn with SwiftUI and saved as animated PNGs.
+// demo.png shows the fix: the dog appears next to text selected by dragging or ⌘A, and one click
+// fixes it. The dog comes from docs/roger.png (made by `Roger --render-readme`); the fixed text is
+// real Roger output. The scene is drawn with SwiftUI and saved as an animated PNG.
 
 import ImageIO
 import SwiftUI
@@ -34,6 +33,7 @@ struct Frame {
     var cursor: CGPoint
     var clicks: [Double]  // 0…1 progress of click ripples on the cursor
     var label: Double = 0  // 0…1 opacity of the "Click" label
+    var selectHint: Double = 0  // 0…1 opacity of the "Drag or ⌘A" label
     var dogShown: Double = 0  // 0…1 the dog appearing next to the selection
     var mood: Mood
     var dogTime: Double  // seconds of dog animation played so far
@@ -79,6 +79,8 @@ func frame(at time: Double) -> Frame {
         f.mood = .happy
     }
     f.dogShown = min(ease((t - 1.7) / 0.3), 1 - ease((t - 5.6) / 0.4))
+    // "Drag or ⌘A" label: while the text is being selected.
+    f.selectHint = min(ease((t - 0.5) / 0.3), 1 - ease((t - 1.9) / 0.3))
     // "Click" label: fades in as the cursor reaches the dog, out once Roger starts thinking.
     f.label = min(ease((t - 2.2) / 0.3), 1 - ease((t - 3.3) / 0.4))
     return f
@@ -122,6 +124,16 @@ struct DemoView: View {
                     .frame(width: 10 + 40 * p, height: 10 + 40 * p)
                     .position(frame.cursor)
             }
+            if frame.selectHint > 0 {
+                Text("Drag or ⌘A")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor, in: Capsule())
+                    .opacity(frame.selectHint)
+                    .position(x: 288, y: 30)
+            }
             if frame.label > 0 {
                 Text("Click")
                     .font(.system(size: 15, weight: .semibold))
@@ -156,168 +168,6 @@ struct DemoView: View {
     }
 }
 
-// MARK: - Chat scene (menu-bar icon → Chat with Claude)
-
-let chatLength = 9.0
-let question = "How do I politely say I'll be 10 minutes late?"
-let answer = "Try: **\"Hi all, running about 10 minutes late. Sorry! Please go ahead and start without me.\"**\n\nSend it as early as possible, and keep it short."
-let chatDog = CGPoint(x: 668, y: 372)
-
-let menuIcon = CGPoint(x: 650, y: 13)
-let menuItem = CGPoint(x: 540, y: 44)
-
-struct ChatFrame {
-    var cursor: CGPoint
-    var clicks: [Double] = []
-    var menu: Double = 0  // 0…1 the menu-bar menu showing
-    var open: Double = 0  // 0…1 bubble appearing
-    var typed = 0  // characters of the question in the input box
-    var sent = false
-    var answered = 0.0  // 0…1 answer fading in
-    var mood = Mood.idle
-}
-
-func chatFrame(at t: Double) -> ChatFrame {
-    let rest = CGPoint(x: 260, y: 300)
-    var f = ChatFrame(cursor: rest)
-    switch t {
-    case ..<0.5: break
-    case ..<1.4: f.cursor = lerp(rest, menuIcon, ease((t - 0.5) / 0.9))
-    case ..<1.9:  // click the icon
-        f.cursor = menuIcon
-        f.clicks = [(t - 1.4) / 0.4].filter { $0 <= 1 }
-    case ..<2.6: f.cursor = lerp(menuIcon, menuItem, ease((t - 1.9) / 0.5))
-    default:  // choose "Chat with Claude", then ask
-        f.cursor = menuItem
-        f.clicks = [(t - 2.6) / 0.4].filter { $0 <= 1 }
-        f.open = ease((t - 2.9) / 0.35)
-        f.typed = Int(Double(question.count) * min(max((t - 3.5) / 1.5, 0), 1))
-        f.sent = t >= 5.3
-        if f.sent && t < 6.5 { f.mood = .thinking }
-        if t >= 6.5 { f.mood = .happy; f.answered = ease((t - 6.5) / 0.4) }
-    }
-    f.menu = min(ease((t - 1.5) / 0.15), 1 - ease((t - 2.8) / 0.15))
-    return f
-}
-
-struct ChatView: View {
-    let frame: ChatFrame
-    let dog: CGImage
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color(white: 0.13)
-            menuBar
-            if frame.open > 0 {
-                bubble
-                    .scaleEffect(0.85 + 0.15 * frame.open, anchor: .bottomTrailing)
-                    .opacity(frame.open)
-                    .offset(x: 140, y: 40)
-                DogView(dog: dog, mood: frame.mood)
-                    .frame(width: 130, height: 130)
-                    .opacity(frame.open)
-                    .position(chatDog)
-            }
-            if frame.menu > 0 {
-                menu.opacity(frame.menu).offset(x: menuIcon.x - 170, y: 28)
-            }
-            ForEach(Array(frame.clicks.enumerated()), id: \.offset) { _, p in
-                Circle()
-                    .stroke(Color.white.opacity(0.7 * (1 - p)), lineWidth: 2)
-                    .frame(width: 10 + 40 * p, height: 10 + 40 * p)
-                    .position(frame.cursor)
-            }
-            Image(systemName: "cursorarrow")
-                .font(.system(size: 22))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.6), radius: 1.5)
-                .position(x: frame.cursor.x + 6, y: frame.cursor.y + 10)
-        }
-        .frame(width: 760, height: 440)
-    }
-
-    private var menuBar: some View {
-        ZStack(alignment: .topLeading) {
-            Rectangle().fill(Color(white: 0.2)).frame(width: 760, height: 26)
-            RoundedRectangle(cornerRadius: 4)
-                .fill(Color(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255))
-                .frame(width: 16, height: 16)
-                .overlay(Text("R").font(.system(size: 13, weight: .light)).foregroundStyle(.white))
-                .position(menuIcon)
-            Text("Wed 12:40")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.85))
-                .position(x: 712, y: 13)
-        }
-    }
-
-    private var menu: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(["Chat with Claude", "Engine", "Quit Roger"], id: \.self) { title in
-                HStack {
-                    Text(title)
-                    Spacer()
-                    if title == "Engine" { Image(systemName: "chevron.right").font(.system(size: 10)) }
-                }
-                .font(.system(size: 13))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(title == "Chat with Claude" && frame.cursor == menuItem ? Color.accentColor : .clear,
-                            in: RoundedRectangle(cornerRadius: 5))
-            }
-        }
-        .padding(5)
-        .frame(width: 190)
-        .background(Color(white: 0.24), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12)))
-    }
-
-    private var bubble: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Chat with Claude")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-            VStack(spacing: 8) {
-                if frame.sent {
-                    message(question, fromUser: true)
-                }
-                if frame.answered > 0 {
-                    message(answer, fromUser: false).opacity(frame.answered)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-            Text(frame.sent ? "" : String(question.prefix(frame.typed)))
-                .font(.system(size: 13))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                .padding(.horizontal, 8)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
-        }
-        .padding(12)
-        .frame(width: 580, height: 270)
-        .background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.1)))
-    }
-
-    private func message(_ text: String, fromUser: Bool) -> some View {
-        HStack {
-            if fromUser { Spacer(minLength: 60) }
-            Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
-                .font(.system(size: 13))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(fromUser ? Color.accentColor.opacity(0.45) : Color.white.opacity(0.09),
-                            in: RoundedRectangle(cornerRadius: 12))
-            if !fromUser { Spacer(minLength: 60) }
-        }
-    }
-}
-
 /// The dog with its mood badge, shared by all scenes.
 struct DogView: View {
     let dog: CGImage
@@ -343,9 +193,9 @@ struct DogView: View {
 // MARK: - Main
 
 let args = CommandLine.arguments
-guard args.count == 4,
+guard args.count == 3,
       let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil) else {
-    print("usage: render-demo <docs/roger.png> <demo.png> <chat.png>")
+    print("usage: render-demo <docs/roger.png> <demo.png>")
     exit(1)
 }
 let dogFrames = (0..<CGImageSourceGetCount(source)).compactMap { CGImageSourceCreateImageAtIndex(source, $0, nil) }
@@ -380,10 +230,5 @@ MainActor.assumeIsolated {
         f.dogTime = dogClock
         return AnyView(DemoView(frame: f, dog: dogFrame(dogClock)))
     }
-    let chat = render(args[3], seconds: chatLength) { time, dogClock in
-        let f = chatFrame(at: time)
-        dogClock += (f.mood == .thinking ? 1.2 : 0.5) / fps
-        return AnyView(ChatView(frame: f, dog: dogFrame(dogClock)))
-    }
-    exit(demo && chat ? 0 : 1)
+    exit(demo ? 0 : 1)
 }

@@ -41,22 +41,8 @@ enum Claude {
         return path.isEmpty ? nil : path
     }
 
-    static let chatPrompt = """
-    You are Roger, a friendly assistant in a small chat bubble on the user's Mac. Answer \
-    concisely; use short paragraphs and simple markdown. Reply in the language the user writes in.
-    """
-
-    /// One turn of a bubble chat. The first turn creates the session, later turns resume it, so
-    /// Claude remembers the conversation.
-    static func chat(_ text: String, session: String, resume: Bool) async throws -> String {
-        try await run(text, systemPrompt: chatPrompt,
-                      session: [resume ? "--resume" : "--session-id", session], effort: "medium")
-    }
-
-    /// Runs `claude -p` with no tools, settings or MCP servers. Without `session` the request is
-    /// not saved (one-off fixes).
-    static func run(_ text: String, systemPrompt: String, session: [String]? = nil,
-                    effort: String = "low") async throws -> String {
+    /// Runs `claude -p` with no tools, settings or MCP servers. The request is not saved.
+    static func run(_ text: String, systemPrompt: String) async throws -> String {
         guard let claude = claudePath() else {
             throw NSError(domain: "Roger", code: 1, userInfo: [NSLocalizedDescriptionKey:
                 "Could not find the `claude` CLI. Install Claude Code and run `claude` once to log in."])
@@ -67,13 +53,14 @@ enum Claude {
             p.arguments = [
                 "-p",
                 "--model", "claude-opus-5-5",
-                "--effort", effort,
+                "--effort", "low",
                 "--setting-sources", "",
                 "--strict-mcp-config",
                 "--tools", "",
                 "--disable-slash-commands",
                 "--system-prompt", systemPrompt,
-            ] + (session ?? ["--no-session-persistence"])
+                "--no-session-persistence",
+            ]
             // Run in a neutral directory so no project CLAUDE.md is picked up.
             p.currentDirectoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
             let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
@@ -165,71 +152,19 @@ enum Engine: String, CaseIterable {
     case claude = "Claude", offline = "Offline (no AI service)"
 }
 
-struct ChatMessage: Identifiable, Codable {
-    var id = UUID()
-    let fromUser: Bool
-    let text: String
-}
-
-/// A saved bubble chat. `id` is its Claude session ID.
-struct Conversation: Identifiable, Codable {
-    let id: String
-    var title: String
-    var updated: Date
-    var messages: [ChatMessage]
-}
-
-/// Past chats, kept in ~/Library/Application Support/Roger/chats.json.
-enum ChatStore {
-    static let limit = 50
-    static var url: URL {
-        URL.applicationSupportDirectory.appending(path: "Roger/chats.json")
-    }
-
-    static func load() -> [Conversation] {
-        guard let data = try? Data(contentsOf: url) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([Conversation].self, from: data)) ?? []
-    }
-
-    static func save(_ chats: [Conversation]) {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(Array(chats.prefix(limit))) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
-    }
-}
-
 @MainActor
 final class Model: ObservableObject {
-    @Published var input = ""
-    @Published var messages: [ChatMessage] = []
-    /// Past chats, newest first.
-    @Published var history = ChatStore.load()
-    /// The extra-large bubble, toggled by the expand button.
-    @Published var large = UserDefaults.standard.bool(forKey: "extraLarge") {
-        didSet { UserDefaults.standard.set(large, forKey: "extraLarge") }
-    }
-    var onResize: () -> Void = {}
-    /// The bubble chat's Claude session; nil until the first message.
-    private var session: String?
+    /// What Roger is doing, or why the last fix failed; shown as the dog's tooltip.
     @Published var status = ""
     @Published var busy = false
     @Published var mood = Mood.idle
-    @Published var collapsed = false
-    /// Roger is the small dog next to selected text in another app, instead of the chat.
-    @Published var popup = false
     @Published var engine: Engine {
         didSet { UserDefaults.standard.set(engine.rawValue, forKey: "engine") }
     }
     /// The mascot is orange when Claude handles the text.
     var usesClaude: Bool { engine == .claude }
 
-    var onCollapse: () -> Void = {}
-    var onMascotDrag: () -> Void = {}
-    var onMascotRelease: () -> Void = {}
+    var onMascotClick: () -> Void = {}
 
     init() {
         self.engine = Engine(rawValue: UserDefaults.standard.string(forKey: "engine") ?? "") ?? .claude
@@ -243,85 +178,8 @@ final class Model: ObservableObject {
         }
     }
 
-    /// Sends the input box to the bubble chat. Each chat is one Claude session.
-    func send() {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !busy else { return }
-        guard engine == .claude else {
-            status = "Chat needs Claude. Switch the engine in the menu-bar menu."
-            mood = .error
-            settle(after: 4)
-            return
-        }
-        input = ""
-        messages.append(ChatMessage(fromUser: true, text: text))
-        let resume = session != nil
-        let id = session ?? UUID().uuidString
-        session = id
-        Task {
-            busy = true
-            defer { busy = false }
-            mood = .thinking
-            status = "Thinking…"
-            do {
-                let answer = try await reply(to: text, session: id, resume: resume)
-                // Ignore a reply that arrives after "New chat" or opening another chat.
-                guard session == id else { return }
-                messages.append(ChatMessage(fromUser: false, text: answer.text))
-                session = answer.session
-                remember()
-                status = ""
-                mood = .happy
-                settle(after: 2.5)
-            } catch {
-                if !resume, session == id { session = nil }
-                status = error.localizedDescription
-                mood = .error
-                settle(after: 4)
-            }
-        }
-    }
-
-    /// Sends one chat turn. Claude Code deletes old sessions after a while; if an old chat can no
-    /// longer be resumed, it continues in a new session that gets the transcript instead.
-    private func reply(to text: String, session id: String, resume: Bool) async throws -> (text: String, session: String) {
-        do {
-            return (try await Claude.chat(text, session: id, resume: resume), id)
-        } catch where resume && error.localizedDescription.contains("No conversation found") {
-            let transcript = messages.dropLast().map { ($0.fromUser ? "User: " : "Assistant: ") + $0.text }
-                .joined(separator: "\n\n")
-            let fresh = UUID().uuidString
-            let prompt = "Earlier conversation:\n\n\(transcript)\n\nContinue it. New message:\n\n\(text)"
-            return (try await Claude.chat(prompt, session: fresh, resume: false), fresh)
-        }
-    }
-
-    /// Saves the current chat at the top of the history.
-    private func remember() {
-        guard let session, let first = messages.first(where: \.fromUser) else { return }
-        let old = history.firstIndex { $0.id == session || $0.messages.first?.id == first.id }
-        if let old { history.remove(at: old) }
-        let title = first.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? first.text
-        history.insert(Conversation(id: session, title: String(title.prefix(60)), updated: Date(), messages: messages), at: 0)
-        ChatStore.save(history)
-    }
-
-    /// Opens a past chat; the next message continues its Claude session.
-    func open(_ chat: Conversation) {
-        guard !busy else { return }
-        session = chat.id
-        messages = chat.messages
-        input = ""
-        status = ""
-    }
-
-    func clearHistory() {
-        history = []
-        ChatStore.save(history)
-    }
-
-    /// Fixes one text with the current engine, updating mood and status. Shared by the bubble,
-    /// the Services menu and the double click. Returns nil on failure; the reason is in `status`.
+    /// Fixes one text with the current engine, updating mood and status. Shared by the dog and
+    /// the Services menu. Returns nil on failure; the reason is in `status`.
     func process(_ text: String) async -> String? {
         busy = true
         defer { busy = false }
@@ -343,21 +201,6 @@ final class Model: ObservableObject {
             settle(after: 4)
             return nil
         }
-    }
-
-    /// Starts a new chat: empties the conversation and the input box.
-    func reset() {
-        input = ""
-        messages = []
-        session = nil
-        status = ""
-        if !busy { mood = .idle }
-    }
-
-    func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        status = "Copied to clipboard"
     }
 
 }
@@ -416,223 +259,18 @@ struct MascotView: View {
     }
 }
 
-/// Speech bubble with a tail at the bottom-right, pointing straight down at the mascot's head.
-struct BubbleShape: Shape {
-    var radius: CGFloat = 16
-    var tail: CGFloat = 14
-    /// Distance from the bubble's right edge to the tail tip. The dog's head is centered in its
-    /// frame, so this is the mascot's trailing padding plus half its width.
-    var tailInset: CGFloat = ContentView.mascotTrailing + ContentView.mascotSize / 2
-
-    func path(in rect: CGRect) -> Path {
-        let body = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - tail)
-        var p = Path(roundedRect: body, cornerRadius: radius)
-        let tipX = body.maxX - tailInset
-        p.move(to: CGPoint(x: tipX - 9, y: body.maxY))
-        p.addLine(to: CGPoint(x: tipX, y: rect.maxY))
-        p.addLine(to: CGPoint(x: tipX + 9, y: body.maxY))
-        p.closeSubpath()
-        return p
-    }
-}
-
+/// The dog next to selected text.
 struct ContentView: View {
     @ObservedObject var model: Model
 
-    static let mascotSize: CGFloat = 120
-    static let mascotTrailing: CGFloat = 14
-
     static let popupSize: CGFloat = 96
 
-    @ViewBuilder
     var body: some View {
-        if model.popup {
-            MascotView(mood: model.mood, claude: model.usesClaude, size: Self.popupSize)
-                .mascotGestures(model)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            chat
-        }
-    }
-
-    private var chat: some View {
-        VStack(alignment: .trailing, spacing: -6) {
-            if !model.collapsed { bubble }
-            MascotView(mood: model.mood, claude: model.usesClaude, size: Self.mascotSize)
-                // Same padding in both states, so the mascot does not shift when it toggles.
-                .padding(.trailing, Self.mascotTrailing)
-                .mascotGestures(model)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-    }
-
-    /// Right-click opens a chat with Claude. It continues until "New chat", also after closing.
-    private var bubble: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Chat with Claude").font(.headline)
-                Spacer()
-                historyMenu
-                headerButton("square.and.pencil", help: "New chat") { model.reset() }
-                    .disabled(model.messages.isEmpty)
-                headerButton(model.large ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                             help: model.large ? "Smaller window" : "Bigger window") {
-                    model.large.toggle()
-                    model.onResize()
-                }
-                // Invisible: only carries the Esc shortcut. Right-clicking the mascot also closes.
-                Button("") { model.onCollapse() }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.escape, modifiers: [])
-                    .frame(width: 0, height: 0)
-                    .opacity(0)
-            }
-            conversation
-            editor(text: $model.input, placeholder: "Ask Claude… (Enter to send, Shift+Enter for a new line)")
-                .frame(height: 72)
-            Text(model.status)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-        }
-        .padding(12)
-        .padding(.bottom, 14)
-        .frame(width: Self.bubbleSize(large: model.large).width, height: Self.bubbleSize(large: model.large).height)
-        // A window-colored layer over the glass, so text behind the bubble does not show through.
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.75), in: BubbleShape())
-        .glassSurface(in: BubbleShape())
-    }
-
-    /// The bubble's size, kept small enough that the window (bubble, dog and margins) fits the screen.
-    static func bubbleSize(large: Bool) -> CGSize {
-        let wanted = large ? CGSize(width: 1160, height: 820) : CGSize(width: 820, height: 640)
-        guard let area = NSScreen.main?.visibleFrame else { return wanted }
-        return CGSize(width: min(wanted.width, area.width - 24 - 32),
-                      height: min(wanted.height, area.height - 138 - 32))
-    }
-
-    private func headerButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .frame(width: 16, height: 16)
-                .padding(6)
-                .glassSurface(in: Circle(), interactive: true)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .help(help)
-    }
-
-    /// Past chats, newest first. Picking one continues it.
-    private var historyMenu: some View {
-        Menu {
-            if model.history.isEmpty {
-                Text("No past chats")
-            }
-            ForEach(model.history) { chat in
-                Button {
-                    model.open(chat)
-                } label: {
-                    Text(chat.title)
-                    Text(chat.updated.formatted(.relative(presentation: .named)))
-                }
-            }
-            if !model.history.isEmpty {
-                Divider()
-                Button("Clear History", role: .destructive) { model.clearHistory() }
-            }
-        } label: {
-            Image(systemName: "clock.arrow.circlepath")
-                .frame(width: 16, height: 16)
-                .padding(6)
-                .glassSurface(in: Circle(), interactive: true)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .foregroundStyle(.secondary)
-        .disabled(model.busy)
-        .help("Past chats")
-    }
-
-    private var conversation: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    if model.messages.isEmpty {
-                        Text("Ask anything. Roger keeps the conversation until you start a new chat.")
-                            .font(.callout)
-                            .foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 4)
-                    }
-                    ForEach(model.messages) { message in
-                        messageRow(message).id(message.id)
-                    }
-                    if model.busy {
-                        ProgressView().controlSize(.small)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .id("typing")
-                    }
-                }
-                .padding(8)
-            }
-            .background(Color.primary.opacity(0.05))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.15)))
-            .onChange(of: model.messages.count) {
-                withAnimation { proxy.scrollTo(model.messages.last?.id, anchor: .bottom) }
-            }
-            .onChange(of: model.busy) {
-                if model.busy { withAnimation { proxy.scrollTo("typing", anchor: .bottom) } }
-            }
-        }
-    }
-
-    private func messageRow(_ message: ChatMessage) -> some View {
-        let markdown = (try? AttributedString(
-            markdown: message.text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(message.text)
-        return HStack {
-            if message.fromUser { Spacer(minLength: 60) }
-            Text(markdown)
-                .font(.system(size: 14))
-                .textSelection(.enabled)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(message.fromUser ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 12))
-                .contextMenu {
-                    Button("Copy") { model.copy(message.text) }
-                }
-            if !message.fromUser { Spacer(minLength: 60) }
-        }
-    }
-
-    @ViewBuilder
-    private func editor(text: Binding<String>, placeholder: String, trailingInset: CGFloat = 0) -> some View {
-        ZStack(alignment: .topLeading) {
-            TextEditor(text: text)
-                .font(.system(size: 14))
-                .scrollContentBackground(.hidden)
-                .padding(4)
-                .padding(.trailing, trailingInset)
-            if text.wrappedValue.isEmpty {
-                Text(placeholder)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .allowsHitTesting(false)
-            }
-        }
-        // A faint tint instead of an opaque fill, so the glass shows through the text boxes.
-        .background(Color.primary.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.15)))
+        MascotView(mood: model.mood, claude: model.usesClaude, size: Self.popupSize)
+            .contentShape(Rectangle())
+            .onTapGesture { model.onMascotClick() }
+            .help(model.mood == .error ? model.status : "Click: fix the selected text")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -642,8 +280,6 @@ func loadAnimation(_ name: String) -> LottieAnimation? {
 
 // MARK: - Menu-bar icon
 
-/// A still frame of the mascot, cropped to the dog, for the menu bar.
-@MainActor
 /// The menu-bar icon, like Fusion's: a thin white R on a rounded square in the dog's fur color,
 /// orange with Claude and gray offline. In color, so not a template image.
 func menuBarIcon(claude: Bool) -> NSImage {
@@ -705,33 +341,7 @@ func renderMascot(_ name: String, pixels: Int, progress: Double = 0) -> CGImage?
     return ctx.makeImage()
 }
 
-extension View {
-    /// Clicks and drags on the dog. One gesture for both; AppDelegate finds double clicks.
-    func mascotGestures(_ model: Model) -> some View {
-        contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { _ in model.onMascotDrag() }
-                .onEnded { _ in model.onMascotRelease() })
-            .help(model.popup ? "Click: fix the selected text" : "Double-click: fix selected text · Drag: move")
-    }
-
-    /// Liquid Glass on macOS 26 and later; the frosted material on older systems.
-    @ViewBuilder
-    func glassSurface(in shape: some Shape, interactive: Bool = false) -> some View {
-        if #available(macOS 26, *) {
-            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-        } else {
-            background(.regularMaterial, in: shape)
-        }
-    }
-}
-
-/// Borderless panels refuse key status by default; Roger needs it for typing.
-final class KeyPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-}
-
-/// Lets the first click on an inactive Roger reach the mascot instead of only activating the window.
+/// Lets the first click on an inactive Roger reach the dog instead of only activating the window.
 final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
@@ -817,7 +427,7 @@ enum ChromeBridge {
             if NSPerformService("Fix with Roger", pasteboard), let result = pasteboard.string(forType: .string) {
                 reply = ["text": result]
             } else {
-                reply = ["error": "Roger could not process the text. Check Roger's bubble for details."]
+                reply = ["error": "Roger could not process the text."]
             }
             pasteboard.releaseGlobally()
         case nil:
@@ -861,22 +471,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem!
     let model = Model()
     lazy var services = ServiceProvider(model: model)
-    private var dragStart: NSPoint?
-    private var dragged = false
     /// The app the user worked in before clicking Roger; its selection is what a click fixes.
     private var lastActiveApp: NSRunningApplication?
     private var askedForAccessibility = false
-    /// Set while a mascot click is being handled. The gesture can report one click twice, which
-    /// pasted the fixed text twice; later clicks are ignored until the first one finishes.
+    /// Set while a click on the dog is being handled. The gesture can report one click twice,
+    /// which pasted the fixed text twice; later clicks are ignored until the first one finishes.
     private var handlingClick = false
-    /// A first click waits here for the double-click interval before it counts as a single click.
-    private var pendingClick: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        setupMenu()
         setupStatusItem()
 
-        panel = KeyPanel(
+        panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 384, height: 422),
             styleMask: [.borderless],
             backing: .buffered, defer: false)
@@ -892,121 +497,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.becomesKeyOnlyIfNeeded = false
         panel.isReleasedWhenClosed = false
         let host = FirstClickHostingView(rootView: ContentView(model: model))
-        host.sizingOptions = []  // Roger sets the window size itself, see openChat() and showPopup(at:).
+        host.sizingOptions = []  // Roger sets the window size itself, see showPopup(at:).
         panel.contentView = host
         ChromeBridge.registerHost()
         trackActiveApp()
         NSApp.servicesProvider = services
         NSUpdateDynamicServices()
-        installEnterKey()
-        installEditShortcuts()
-        installSelectionColor()
-        model.onCollapse = { [weak self] in self?.closeChat() }
-        model.onResize = { [weak self] in self?.resizeChat() }
-        model.onMascotDrag = { [weak self] in self?.mascotDragged() }
-        model.onMascotRelease = { [weak self] in self?.mascotReleased() }
+        model.onMascotClick = { [weak self] in self?.mascotClicked() }
         installSelectionWatch()
     }
 
-    /// The bubble plus the dog under it and the margins around them.
-    var expandedSize: NSSize {
-        let bubble = ContentView.bubbleSize(large: model.large)
-        return NSSize(width: bubble.width + 24, height: bubble.height + 138)
-    }
-    /// Opens the chat in the bottom-right corner, from the menu-bar icon.
-    func openChat() {
+    /// One click on the dog fixes the selection, then the dog goes away.
+    func mascotClicked() {
+        guard !handlingClick else { return }
+        handlingClick = true
         popupHide?.cancel()
-        let screen = NSScreen.main ?? NSScreen.screens[0]
-        let area = screen.visibleFrame
-        let margin: CGFloat = 16
-        let size = expandedSize
-        model.popup = false
-        model.collapsed = false
-        panel.setFrame(NSRect(x: area.maxX - size.width - margin, y: area.minY + margin,
-                              width: size.width, height: size.height), display: true)
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.async { [weak self] in self?.focusInput() }
-    }
-
-    func closeChat() {
-        model.collapsed = true
-        panel.orderOut(nil)
-    }
-
-    /// Resizes the open chat after the expand button, keeping its bottom-right corner in place.
-    func resizeChat() {
-        let size = expandedSize
-        let old = panel.frame
-        var frame = NSRect(x: old.maxX - size.width, y: old.minY, width: size.width, height: size.height)
-        // A big bubble can reach past the screen's left or top edge; move it back inside.
-        if let area = (panel.screen ?? NSScreen.main)?.visibleFrame {
-            frame.origin.x = max(frame.minX, area.minX)
-            frame.origin.y = min(frame.minY, area.maxY - frame.height)
-        }
-        panel.setFrame(frame, display: true)
-        DispatchQueue.main.async { [weak self] in self?.focusInput() }
-    }
-
-    private func focusInput() {
-        func find(_ view: NSView) -> NSTextView? {
-            if let textView = view as? NSTextView, textView.isEditable { return textView }
-            return view.subviews.lazy.compactMap(find).first
-        }
-        if let root = panel.contentView, let input = find(root) {
-            panel.makeFirstResponder(input)
-        }
-    }
-
-    /// Moves the window with the mouse, in screen coordinates so the moving view does not cause jitter.
-    func mascotDragged() {
-        let now = NSEvent.mouseLocation
-        guard let start = dragStart else {
-            dragStart = now
-            dragged = false
-            return
-        }
-        let dx = now.x - start.x, dy = now.y - start.y
-        if !dragged && hypot(dx, dy) < 3 { return }
-        dragged = true
-        panel.setFrameOrigin(NSPoint(x: panel.frame.origin.x + dx, y: panel.frame.origin.y + dy))
-        dragStart = now
-    }
-
-    /// The dog next to a selection fixes it with one click. The dog under the chat needs a
-    /// double click, and a single click does nothing.
-    func mascotReleased() {
-        defer {
-            dragStart = nil
-            dragged = false
-        }
-        guard !dragged else { return }
-        if model.popup {
-            guard !handlingClick else { return }
-            handlingClick = true
-            popupHide?.cancel()
-            Task {
-                await fixSelection()
-                handlingClick = false
-                if model.popup { hidePopup(after: 1.5) }
-            }
-            return
-        }
-        if let pending = pendingClick {
-            pending.cancel()
-            pendingClick = nil
-            guard !handlingClick else { return }
-            handlingClick = true
-            Task {
-                await fixSelection()
-                handlingClick = false
-            }
-            return
-        }
-        pendingClick = Task {
-            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
-            guard !Task.isCancelled else { return }
-            pendingClick = nil
+        Task {
+            await fixSelection()
+            handlingClick = false
+            // Keep the dog a little longer after an error, so its tooltip can say why.
+            hidePopup(after: model.mood == .error ? 4 : 1.5)
         }
     }
 
@@ -1024,7 +534,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if event.type == .leftMouseDown { self.mouseDownAt = NSEvent.mouseLocation }
-                if self.model.popup && !self.handlingClick { self.hidePopup() }
+                if self.panel.isVisible && !self.handlingClick { self.hidePopup() }
                 // Key-down, because macOS sends no key-up for keys pressed with ⌘.
                 guard event.type == .keyDown else { return }
                 let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -1110,8 +620,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Puts the small dog just below and right of where the selection ended.
     private func showPopup(at point: NSPoint) {
-        // The open chat keeps the window; the dog does not replace it.
-        if panel.isVisible && !model.popup { return }
         let side = ContentView.popupSize + 12
         var frame = NSRect(x: point.x + 6, y: point.y - side - 10, width: side, height: side)
         // A select-all can end below the screen; keep the dog on the screen with the mouse.
@@ -1121,7 +629,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             frame.origin.x = min(max(frame.minX, area.minX), area.maxX - side)
             frame.origin.y = min(max(frame.minY, area.minY), area.maxY - side)
         }
-        model.popup = true
         model.mood = .idle
         panel.setFrame(frame, display: true)
         panel.orderFrontRegardless()
@@ -1140,9 +647,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return
                 }
             }
-            guard model.popup else { return }
             panel.orderOut(nil)
-            model.popup = false
         }
     }
 
@@ -1154,7 +659,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 model.status = "To fix selected text, turn on Roger in System Settings → Privacy & Security → "
                     + "Accessibility. After an update, turn it off and on again."
                 model.mood = .error
-                openChat()
                 return
             }
             if let copied = await copySelection(from: target) {
@@ -1260,59 +764,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !items.isEmpty { pasteboard.writeObjects(items) }
     }
 
-    /// Enter in the input box sends the chat message; Shift+Enter still inserts a new line.
-    /// A local monitor sees the key before the text view does, unlike SwiftUI's onKeyPress.
-    private func installEnterKey() {
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self,
-                  event.keyCode == 36 || event.keyCode == 76,  // Return, keypad Enter
-                  event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty,
-                  event.window === self.panel,
-                  let textView = self.panel.firstResponder as? NSTextView,
-                  !textView.hasMarkedText(),  // let input methods (e.g. Japanese) confirm their text
-                  textView.isEditable  // the input box, not selectable chat text
-            else { return event }
-            self.model.send()
-            return nil
-        }
-    }
-
-    /// ⌘A/⌘C/⌘V/⌘X/⌘Z/⇧⌘Z for the text fields. As a menu-bar (accessory) app, Roger's Edit menu
-    /// never receives these key equivalents, so send the standard actions to the focused view.
-    private func installEditShortcuts() {
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let flags = event.modifierFlags.intersection([.shift, .option, .command, .control])
-            let action: Selector?
-            switch (flags, event.charactersIgnoringModifiers?.lowercased()) {
-            case ([.command], "a"): action = #selector(NSText.selectAll(_:))
-            case ([.command], "c"): action = #selector(NSText.copy(_:))
-            case ([.command], "v"): action = #selector(NSText.paste(_:))
-            case ([.command], "x"): action = #selector(NSText.cut(_:))
-            case ([.command], "z"): action = Selector(("undo:"))
-            case ([.command, .shift], "z"): action = Selector(("redo:"))
-            default: action = nil
-            }
-            guard let action, NSApp.sendAction(action, to: nil, from: nil) else { return event }
-            return nil
-        }
-    }
-
-    /// The default selection color is nearly invisible on the glass bubble, so give Roger's text
-    /// views a clear accent-colored highlight the first time their selection changes.
-    private func installSelectionColor() {
-        NotificationCenter.default.addObserver(
-            forName: NSTextView.didChangeSelectionNotification, object: nil, queue: .main
-        ) { note in
-            MainActor.assumeIsolated {
-                guard let textView = note.object as? NSTextView, textView.window is KeyPanel else { return }
-                textView.selectedTextAttributes = [
-                    .backgroundColor: NSColor.controlAccentColor.withAlphaComponent(0.55),
-                    .foregroundColor: NSColor.white,
-                ]
-            }
-        }
-    }
-
     @objc func selectEngine(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let engine = Engine(rawValue: raw) {
             model.engine = engine
@@ -1327,20 +778,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc func togglePanel() {
-        if panel.isVisible && !model.popup {
-            closeChat()
-        } else {
-            openChat()
-        }
-    }
-
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        openChat()
-        return true
-    }
-
-    // Closing the window only hides it; the menu-bar icon brings it back.
+    // Hiding the dog closes its window; Roger keeps running in the menu bar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     private func setupStatusItem() {
@@ -1348,7 +786,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.image = menuBarIcon(claude: model.usesClaude)
         statusItem.button?.setAccessibilityLabel("Roger")
         let menu = NSMenu()
-        menu.addItem(withTitle: "Chat with Claude", action: #selector(togglePanel), keyEquivalent: "").target = self
         let engineItem = NSMenuItem(title: "Engine", action: nil, keyEquivalent: "")
         let engineMenu = NSMenu()
         for engine in Engine.allCases {
@@ -1365,30 +802,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
     }
 
-    private func setupMenu() {
-        let main = NSMenu()
-
-        let appItem = NSMenuItem()
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Quit Roger", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = appMenu
-        main.addItem(appItem)
-
-        // Edit menu so ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z work in the text fields.
-        let editItem = NSMenuItem()
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-        edit.addItem(.separator())
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editItem.submenu = edit
-        main.addItem(editItem)
-
-        NSApp.mainMenu = main
-    }
 }
 
 if ChromeBridge.isHostLaunch {
