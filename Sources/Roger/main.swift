@@ -655,7 +655,7 @@ func menuBarIcon(claude: Bool) -> NSImage {
         color.setFill()
         NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
         // As tall as the f in Fusion's icon: 14 pt.
-        let font = NSFont.systemFont(ofSize: 19.5, weight: .ultraLight)
+        let font = NSFont.systemFont(ofSize: 19.5, weight: .light)
         let letter = NSAttributedString(string: "R", attributes: [.font: font, .foregroundColor: NSColor.white])
         // Center the capital itself, not its line, which has room for descenders (measured: 1 pt lower).
         letter.draw(at: NSPoint(x: box.midX - letter.size().width / 2,
