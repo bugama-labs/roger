@@ -22,7 +22,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/bugama-labs/roger/main/insta
 
 Then turn on Roger in the Accessibility settings window that opens. Run the same command to update.
 
-Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
+Needs macOS 15+ and [Claude Code](https://claude.com/claude-code). The Offline engine uses Apple
+Intelligence (macOS 26) and is weaker than Claude; without Apple Intelligence it only fixes spelling.
 
 ## Use
 
@@ -30,7 +31,7 @@ Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 |---|---|
 | Select text in any app | The dog appears next to it |
 | Click the dog | Fix the selected text |
-| Orange R in the menu bar → Engine | Claude, or Offline: the macOS spelling and grammar checker |
+| Orange R in the menu bar → Engine | Claude, or Offline: Apple Intelligence on this Mac, no internet |
 
 ## Uninstall
 
