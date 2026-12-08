@@ -4,15 +4,6 @@ Your Claude, right here on your Mac. Roger is a small dog that appears next to t
 in any app and fixes it with one click. Ask it anything from the orange R in the menu bar. No browser tab, no
 terminal, no coding session.
 
-## Ask Claude anything
-
-Click the orange R in the menu bar and choose **Chat with Claude**: a quick question, a word, an email
-reply. Past chats are in the clock menu.
-
-<p align="center">
-  <img src="docs/chat.png" width="760" alt="A chat with Claude">
-</p>
-
 ## Fix grammar in any app
 
 Select text with the mouse, ⌘A or Shift+arrows, and the dog appears next to it. Click the dog, and
@@ -21,6 +12,15 @@ elsewhere, type or scroll.
 
 <p align="center">
   <img src="docs/demo.png" width="760" alt="Select text, click the dog, and the text is fixed">
+</p>
+
+## Ask Claude anything
+
+Click the orange R in the menu bar and choose **Chat with Claude**: a quick question, a word, an email
+reply. Past chats are in the clock menu.
+
+<p align="center">
+  <img src="docs/chat.png" width="760" alt="A chat with Claude">
 </p>
 
 ## Install
