@@ -22,8 +22,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/bugama-labs/roger/main/insta
 
 Then turn on Roger in the Accessibility settings window that opens. Run the same command to update.
 
-Needs macOS 15+ and [Claude Code](https://claude.com/claude-code). The Offline engine uses Apple
-Intelligence (macOS 26) and is weaker than Claude; without Apple Intelligence it only fixes spelling.
+Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 
 ## Use
 
@@ -32,6 +31,26 @@ Intelligence (macOS 26) and is weaker than Claude; without Apple Intelligence it
 | Select text in any app | The dog appears next to it |
 | Click the dog | Fix the selected text |
 | Orange R in the menu bar → Engine | Claude, or Offline: Apple Intelligence on this Mac, no internet |
+
+## Offline, without Claude
+
+The Offline engine fixes text on your Mac, with no internet and no Claude. It uses Apple
+Intelligence, Apple's on-device model. It is weaker than Claude, so use Claude for important texts.
+
+To set it up:
+
+1. Use a Mac with Apple silicon (M1 or later) and macOS 26.
+2. Open **System Settings → Apple Intelligence & Siri** and turn on **Apple Intelligence**.
+3. Wait until the model is downloaded. The status shows under the switch. It needs several GB of free
+   disk space, and macOS can wait until the Mac is on Wi-Fi and power.
+4. Click the orange R in the menu bar and choose **Engine → Offline (Apple Intelligence)**.
+
+Without Apple Intelligence, the Offline engine only fixes spelling, with the macOS spell checker.
+The same happens for languages that Apple Intelligence does not support, such as Russian. The
+dog's tooltip tells you when only the spelling was fixed.
+
+The spell checker uses the languages in **System Settings → Keyboard → Text Input → Edit… →
+Spelling**. Keep **Automatic by Language**, or choose **Set Up…** to add languages.
 
 ## Uninstall
 
