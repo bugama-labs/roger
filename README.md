@@ -1,23 +1,26 @@
 # Roger
 
-Your Claude, right here on your Mac. Roger is a small dog that sits on top of every window: ask it
-anything, or let it fix what you write in any app. No browser tab, no terminal, no coding session.
+Your Claude, right here on your Mac. Roger is a small dog that appears next to the text you select
+in any app and fixes it with one click. Ask it anything from the menu bar. No browser tab, no
+terminal, no coding session.
 
 ## Ask Claude anything
 
-Right-click the dog to chat with Claude: a quick question, a word, an email reply. Past chats are
-in the clock menu.
+Click the dog in the menu bar and choose **Chat with Claude**: a quick question, a word, an email
+reply. Past chats are in the clock menu.
 
 <p align="center">
-  <img src="docs/chat.png" width="760" alt="Right-click the dog to open a chat with Claude">
+  <img src="docs/chat.png" width="760" alt="A chat with Claude">
 </p>
 
 ## Fix grammar in any app
 
-Select text and double-click the dog. The text is replaced with a correct, natural-sounding version.
+Select text with the mouse, ⌘A or Shift+arrows, and the dog appears next to it. Click the dog, and
+the text is replaced with a correct, natural-sounding version. The dog goes away when you click
+elsewhere, type or scroll.
 
 <p align="center">
-  <img src="docs/demo.png" width="760" alt="Select text, double-click the dog, and the text is fixed">
+  <img src="docs/demo.png" width="760" alt="Select text, click the dog, and the text is fixed">
 </p>
 
 ## Install
@@ -32,11 +35,12 @@ Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 
 ## Use
 
-| Dog | Action |
+| Do | Roger |
 |---|---|
-| Right-click | Chat with Claude. Right-click again to close. |
-| Double-click | Fix selected text |
-| Drag | Move |
+| Select text in any app | The dog appears next to it |
+| Click the dog | Fix the selected text |
+| Menu bar → Chat with Claude | Open or close the chat |
+| Menu bar → Engine | Claude, or Offline: the macOS spelling and grammar checker |
 
 ## Uninstall
 

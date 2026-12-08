@@ -219,6 +219,8 @@ final class Model: ObservableObject {
     @Published var busy = false
     @Published var mood = Mood.idle
     @Published var collapsed = false
+    /// Roger is the small dog next to selected text in another app, instead of the chat.
+    @Published var popup = false
     @Published var engine: Engine {
         didSet { UserDefaults.standard.set(engine.rawValue, forKey: "engine") }
     }
@@ -226,7 +228,6 @@ final class Model: ObservableObject {
     var usesClaude: Bool { engine == .claude }
 
     var onCollapse: () -> Void = {}
-    var onExpand: () -> Void = {}
     var onMascotDrag: () -> Void = {}
     var onMascotRelease: () -> Void = {}
 
@@ -441,7 +442,20 @@ struct ContentView: View {
     static let mascotSize: CGFloat = 120
     static let mascotTrailing: CGFloat = 14
 
+    static let popupSize: CGFloat = 96
+
+    @ViewBuilder
     var body: some View {
+        if model.popup {
+            MascotView(mood: model.mood, claude: model.usesClaude, size: Self.popupSize)
+                .mascotGestures(model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            chat
+        }
+    }
+
+    private var chat: some View {
         VStack(alignment: .trailing, spacing: -6) {
             if !model.collapsed { bubble }
             MascotView(mood: model.mood, claude: model.usesClaude, size: Self.mascotSize)
@@ -675,13 +689,13 @@ func renderMascot(_ name: String, pixels: Int, progress: Double = 0) -> CGImage?
 }
 
 extension View {
-    /// Clicks and drags on the dog. One gesture for both; AppDelegate finds double clicks. Right-click is handled by an event monitor in AppDelegate.
+    /// Clicks and drags on the dog. One gesture for both; AppDelegate finds double clicks.
     func mascotGestures(_ model: Model) -> some View {
         contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in model.onMascotDrag() }
                 .onEnded { _ in model.onMascotRelease() })
-            .help("Double-click: fix selected text · Right-click: chat with Claude · Drag: move")
+            .help(model.popup ? "Click: fix the selected text" : "Double-click: fix selected text · Drag: move")
     }
 
     /// Liquid Glass on macOS 26 and later; the frosted material on older systems.
@@ -861,7 +875,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.becomesKeyOnlyIfNeeded = false
         panel.isReleasedWhenClosed = false
         let host = FirstClickHostingView(rootView: ContentView(model: model))
-        host.sizingOptions = []  // Roger sets the window size itself, see resize(collapsed:).
+        host.sizingOptions = []  // Roger sets the window size itself, see openChat() and showPopup(at:).
         panel.contentView = host
         ChromeBridge.registerHost()
         trackActiveApp()
@@ -870,14 +884,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installEnterKey()
         installEditShortcuts()
         installSelectionColor()
-        model.onCollapse = { [weak self] in self?.resize(collapsed: true) }
-        model.onExpand = { [weak self] in self?.resize(collapsed: false) }
-        model.onResize = { [weak self] in self?.resize(collapsed: false) }
+        model.onCollapse = { [weak self] in self?.closeChat() }
+        model.onResize = { [weak self] in self?.resizeChat() }
         model.onMascotDrag = { [weak self] in self?.mascotDragged() }
         model.onMascotRelease = { [weak self] in self?.mascotReleased() }
-
-        installRightClick()
-        showCollapsedAtBottomRight()
+        installSelectionWatch()
     }
 
     /// The bubble plus the dog under it and the margins around them.
@@ -885,38 +896,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let bubble = ContentView.bubbleSize(large: model.large)
         return NSSize(width: bubble.width + 24, height: bubble.height + 138)
     }
-    static let collapsedSize = NSSize(width: 158, height: 144)
-
-    func showAtBottomRight() {
+    /// Opens the chat in the bottom-right corner, from the menu-bar icon.
+    func openChat() {
+        popupHide?.cancel()
         let screen = NSScreen.main ?? NSScreen.screens[0]
         let area = screen.visibleFrame
         let margin: CGFloat = 16
         let size = expandedSize
+        model.popup = false
         model.collapsed = false
         panel.setFrame(NSRect(x: area.maxX - size.width - margin, y: area.minY + margin,
                               width: size.width, height: size.height), display: true)
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { [weak self] in self?.focusInput() }
     }
 
-    /// Launch state: only the dog, in the bottom-right corner. Right-click it to open the bubble.
-    func showCollapsedAtBottomRight() {
-        let screen = NSScreen.main ?? NSScreen.screens[0]
-        let area = screen.visibleFrame
-        let margin: CGFloat = 16
-        let size = Self.collapsedSize
+    func closeChat() {
         model.collapsed = true
-        panel.setFrame(NSRect(x: area.maxX - size.width - margin, y: area.minY + margin,
-                              width: size.width, height: size.height), display: true)
-        panel.orderFrontRegardless()
+        panel.orderOut(nil)
     }
 
-    /// Switches between the full bubble and the mascot alone, keeping the mascot where it is
-    /// (the window's bottom-right corner stays fixed).
-    func resize(collapsed: Bool) {
-        let size = collapsed ? Self.collapsedSize : expandedSize
+    /// Resizes the open chat after the expand button, keeping its bottom-right corner in place.
+    func resizeChat() {
+        let size = expandedSize
         let old = panel.frame
-        model.collapsed = collapsed
         var frame = NSRect(x: old.maxX - size.width, y: old.minY, width: size.width, height: size.height)
         // A big bubble can reach past the screen's left or top edge; move it back inside.
         if let area = (panel.screen ?? NSScreen.main)?.visibleFrame {
@@ -924,12 +928,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             frame.origin.y = min(frame.minY, area.maxY - frame.height)
         }
         panel.setFrame(frame, display: true)
-        if !collapsed {
-            panel.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            // Put the cursor in the message box once SwiftUI has laid out the bubble.
-            DispatchQueue.main.async { [weak self] in self?.focusInput() }
-        }
+        DispatchQueue.main.async { [weak self] in self?.focusInput() }
     }
 
     private func focusInput() {
@@ -957,13 +956,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dragStart = now
     }
 
-    /// Double click: fix the selection in the last app. A single click does nothing.
+    /// The dog next to a selection fixes it with one click. The dog under the chat needs a
+    /// double click, and a single click does nothing.
     func mascotReleased() {
         defer {
             dragStart = nil
             dragged = false
         }
         guard !dragged else { return }
+        if model.popup {
+            guard !handlingClick else { return }
+            handlingClick = true
+            popupHide?.cancel()
+            Task {
+                await fixSelection()
+                handlingClick = false
+                if model.popup { hidePopup(after: 1.5) }
+            }
+            return
+        }
         if let pending = pendingClick {
             pending.cancel()
             pendingClick = nil
@@ -982,17 +993,139 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Right-click on the dog opens or closes the chat bubble; the chat stays until "New chat".
-    /// Right-clicks elsewhere (for example in the text boxes) keep their normal menu.
-    private func installRightClick() {
-        NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
-            guard let self, event.window === self.panel else { return event }
-            let width = self.panel.frame.width
-            let size = ContentView.mascotSize
-            let mascot = NSRect(x: width - 12 - ContentView.mascotTrailing - size, y: 12, width: size, height: size)
-            guard mascot.contains(event.locationInWindow) else { return event }
-            self.resize(collapsed: !self.model.collapsed)
-            return nil
+    // MARK: The dog next to selected text
+
+    private var popupHide: Task<Void, Never>?
+    private var mouseDownAt: NSPoint?
+    /// Apps already asked to turn on their accessibility tree (Electron apps keep it off).
+    private var wokenApps: Set<pid_t> = []
+
+    /// Shows the small dog when text is selected in another app, with the mouse or the keyboard
+    /// (⌘A, Shift+arrows), and hides it on the next click, key press or scroll elsewhere.
+    private func installSelectionWatch() {
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .keyDown, .scrollWheel]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if event.type == .leftMouseDown { self.mouseDownAt = NSEvent.mouseLocation }
+                if self.model.popup && !self.handlingClick { self.hidePopup() }
+                // Key-down, because macOS sends no key-up for keys pressed with ⌘.
+                guard event.type == .keyDown else { return }
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                let selectAll = flags.contains(.command) && event.keyCode == 0  // A, in any keyboard layout
+                let shiftArrow = flags.contains(.shift) && (123...126).contains(event.keyCode)
+                if selectAll || shiftArrow { self.checkSelection(near: nil) }
+            }
+        }
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, let start = self.mouseDownAt else { return }
+                let end = NSEvent.mouseLocation
+                let dragged = hypot(end.x - start.x, end.y - start.y) > 4
+                guard dragged || event.clickCount >= 2 else { return }
+                self.checkSelection(near: end)
+            }
+        }
+    }
+
+    /// Shows the dog if the front app has selected text: at `point`, or at the selection itself.
+    private func checkSelection(near point: NSPoint?) {
+        Task {
+            // Give the app a moment to update its selection.
+            try? await Task.sleep(for: .milliseconds(120))
+            guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+            let element = AXUIElementCreateApplication(app.processIdentifier)
+            var selection = self.selection(in: element)
+            if selection == nil {
+                // Chrome and Electron apps (Slack, VS Code) build their accessibility data only
+                // when an assistive app asks for it. Ask, then look again while it is built.
+                if wokenApps.insert(app.processIdentifier).inserted {
+                    AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+                    AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+                }
+                for delay in [300, 700, 1000] where selection == nil {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    selection = self.selection(in: element)
+                }
+            }
+            guard let selection, selection.hasText else { return }
+            if let at = point ?? selection.bottomRight ?? Optional(NSEvent.mouseLocation) { self.showPopup(at: at) }
+        }
+    }
+
+    /// What the app's focused element says about its selection; nil when it does not say.
+    private func selection(in app: AXUIElement) -> (hasText: Bool, bottomRight: NSPoint?)? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let focused = value as! AXUIElement
+        func copy(_ attribute: String) -> CFTypeRef? {
+            var result: CFTypeRef?
+            return AXUIElementCopyAttributeValue(focused, attribute as CFString, &result) == .success ? result : nil
+        }
+        func copy(_ attribute: String, for parameter: CFTypeRef) -> CFTypeRef? {
+            var result: CFTypeRef?
+            let error = AXUIElementCopyParameterizedAttributeValue(focused, attribute as CFString, parameter, &result)
+            return error == .success ? result : nil
+        }
+        // Text fields and native apps report the text and its range; web pages in Safari and
+        // Chrome report a text-marker range instead.
+        var text = copy(kAXSelectedTextAttribute) as? String
+        var bounds: CFTypeRef?
+        if let range = copy(kAXSelectedTextRangeAttribute) {
+            bounds = copy(kAXBoundsForRangeParameterizedAttribute, for: range)
+        }
+        if text?.isEmpty ?? true, let markers = copy("AXSelectedTextMarkerRange") {
+            text = copy("AXStringForTextMarkerRange", for: markers) as? String
+            bounds = copy("AXBoundsForTextMarkerRange", for: markers)
+        }
+        guard let text else { return nil }
+        var rect = CGRect.zero
+        guard let bounds, CFGetTypeID(bounds) == AXValueGetTypeID(),
+              AXValueGetValue(bounds as! AXValue, .cgRect, &rect), rect.width > 0, rect.height > 0,
+              let primary = NSScreen.screens.first else {
+            return (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, nil)
+        }
+        // Accessibility measures from the top of the main screen; AppKit from the bottom.
+        let corner = NSPoint(x: rect.maxX, y: primary.frame.maxY - rect.maxY)
+        return (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, corner)
+    }
+
+    /// Puts the small dog just below and right of where the selection ended.
+    private func showPopup(at point: NSPoint) {
+        // The open chat keeps the window; the dog does not replace it.
+        if panel.isVisible && !model.popup { return }
+        let side = ContentView.popupSize + 12
+        var frame = NSRect(x: point.x + 6, y: point.y - side - 10, width: side, height: side)
+        // A select-all can end below the screen; keep the dog on the screen with the mouse.
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.screens.first { $0.frame.contains(mouse) }
+        if let area = screen?.visibleFrame {
+            frame.origin.x = min(max(frame.minX, area.minX), area.maxX - side)
+            frame.origin.y = min(max(frame.minY, area.minY), area.maxY - side)
+        }
+        model.popup = true
+        model.mood = .idle
+        panel.setFrame(frame, display: true)
+        panel.orderFrontRegardless()
+        hidePopup(after: 4)
+    }
+
+    /// Hides the small dog now, or after `seconds` unless the mouse is on it.
+    private func hidePopup(after seconds: Double = 0) {
+        popupHide?.cancel()
+        popupHide = Task {
+            if seconds > 0 {
+                try? await Task.sleep(for: .seconds(seconds))
+                guard !Task.isCancelled else { return }
+                if panel.frame.contains(NSEvent.mouseLocation) || handlingClick {
+                    hidePopup(after: 1)
+                    return
+                }
+            }
+            guard model.popup else { return }
+            panel.orderOut(nil)
+            model.popup = false
         }
     }
 
@@ -1004,7 +1137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 model.status = "To fix selected text, turn on Roger in System Settings → Privacy & Security → "
                     + "Accessibility. After an update, turn it off and on again."
                 model.mood = .error
-                resize(collapsed: false)
+                openChat()
                 return
             }
             if let copied = await copySelection(from: target) {
@@ -1178,15 +1311,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func togglePanel() {
-        if !panel.isVisible || model.collapsed {
-            showAtBottomRight()
+        if panel.isVisible && !model.popup {
+            closeChat()
         } else {
-            resize(collapsed: true)
+            openChat()
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showAtBottomRight()
+        openChat()
         return true
     }
 
@@ -1198,7 +1331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.image = mascotIcon(model.usesClaude ? "mascot-claude" : "mascot")
             ?? NSImage(systemSymbolName: "text.badge.checkmark", accessibilityDescription: "Roger")
         let menu = NSMenu()
-        menu.addItem(withTitle: "Show / Collapse Roger", action: #selector(togglePanel), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Chat with Claude", action: #selector(togglePanel), keyEquivalent: "").target = self
         let engineItem = NSMenuItem(title: "Engine", action: nil, keyEquivalent: "")
         let engineMenu = NSMenu()
         for engine in Engine.allCases {
@@ -1287,3 +1420,4 @@ MainActor.assumeIsolated {
     app.setActivationPolicy(.accessory)
     app.run()
 }
+
