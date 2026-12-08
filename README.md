@@ -20,14 +20,6 @@ Select text and double-click the dog. The text is replaced with a correct, natur
   <img src="docs/demo.png" width="760" alt="Select text, double-click the dog, and the text is fixed">
 </p>
 
-## Keep it out of the way
-
-Click the dog to shrink it to a dot, drag it anywhere, and click the dot to bring the dog back.
-
-<p align="center">
-  <img src="docs/dot.png" width="760" alt="Click the dog to shrink it to a dot, drag it, click to bring it back">
-</p>
-
 ## Install
 
 ```sh
@@ -44,7 +36,6 @@ Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 |---|---|
 | Right-click | Chat with Claude. Right-click again to close. |
 | Double-click | Fix selected text |
-| Click | Shrink to a dot, or bring the dog back |
 | Drag | Move |
 
 ## Uninstall
