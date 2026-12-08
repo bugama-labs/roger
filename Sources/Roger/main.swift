@@ -648,7 +648,7 @@ func loadAnimation(_ name: String) -> LottieAnimation? {
 func menuBarDot(claude: Bool) -> NSImage {
     let color = claude ? NSColor(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255, alpha: 1)
         : NSColor(red: 0x8F / 255, green: 0x99 / 255, blue: 0xA8 / 255, alpha: 1)
-    let side: CGFloat = 18, diameter: CGFloat = 11
+    let side: CGFloat = 18, diameter: CGFloat = 14
     return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
         color.setFill()
         NSBezierPath(ovalIn: NSRect(x: (side - diameter) / 2, y: (side - diameter) / 2,
