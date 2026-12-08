@@ -655,12 +655,12 @@ func menuBarIcon(claude: Bool) -> NSImage {
         let box = NSRect(x: (side - square) / 2, y: (side - square) / 2, width: square, height: square)
         color.setFill()
         NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4).fill()
-        // As tall as the f in Fusion's icon.
-        let font = NSFont.systemFont(ofSize: 15.5, weight: .light)
+        // A little shorter than the f in Fusion's icon.
+        let font = NSFont.systemFont(ofSize: 13, weight: .light)
         let letter = NSAttributedString(string: "R", attributes: [.font: font, .foregroundColor: NSColor.white])
-        // Center the capital itself, not its line, which has room for descenders (measured: 0.8 pt lower).
+        // Center the capital itself, not its line, which has room for descenders (measured: 0.2 pt lower).
         letter.draw(at: NSPoint(x: box.midX - letter.size().width / 2,
-                                y: box.midY - font.capHeight / 2 + font.descender - 0.8))
+                                y: box.midY - font.capHeight / 2 + font.descender - 0.2))
         return true
     }
 }

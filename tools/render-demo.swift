@@ -242,7 +242,7 @@ struct ChatView: View {
             RoundedRectangle(cornerRadius: 4)
                 .fill(Color(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255))
                 .frame(width: 16, height: 16)
-                .overlay(Text("R").font(.system(size: 15.5, weight: .light)).foregroundStyle(.white))
+                .overlay(Text("R").font(.system(size: 13, weight: .light)).foregroundStyle(.white))
                 .position(menuIcon)
             Text("Wed 12:40")
                 .font(.system(size: 13, weight: .medium))
