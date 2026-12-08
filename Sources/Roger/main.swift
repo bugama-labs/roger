@@ -649,17 +649,18 @@ func loadAnimation(_ name: String) -> LottieAnimation? {
 func menuBarIcon(claude: Bool) -> NSImage {
     let color = claude ? NSColor(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255, alpha: 1)
         : NSColor(red: 0x8F / 255, green: 0x99 / 255, blue: 0xA8 / 255, alpha: 1)
-    let side: CGFloat = 22, square: CGFloat = 20
+    // The size Fusion's icon has in the menu bar, which macOS scales down from 22 pt.
+    let side: CGFloat = 18, square: CGFloat = 16
     return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
         let box = NSRect(x: (side - square) / 2, y: (side - square) / 2, width: square, height: square)
         color.setFill()
-        NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
-        // As tall as the f in Fusion's icon: 14 pt.
-        let font = NSFont.systemFont(ofSize: 19.5, weight: .light)
+        NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4).fill()
+        // As tall as the f in Fusion's icon.
+        let font = NSFont.systemFont(ofSize: 15.5, weight: .light)
         let letter = NSAttributedString(string: "R", attributes: [.font: font, .foregroundColor: NSColor.white])
-        // Center the capital itself, not its line, which has room for descenders (measured: 1 pt lower).
+        // Center the capital itself, not its line, which has room for descenders (measured: 0.8 pt lower).
         letter.draw(at: NSPoint(x: box.midX - letter.size().width / 2,
-                                y: box.midY - font.capHeight / 2 + font.descender - 1))
+                                y: box.midY - font.capHeight / 2 + font.descender - 0.8))
         return true
     }
 }

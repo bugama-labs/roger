@@ -239,10 +239,10 @@ struct ChatView: View {
     private var menuBar: some View {
         ZStack(alignment: .topLeading) {
             Rectangle().fill(Color(white: 0.2)).frame(width: 760, height: 26)
-            RoundedRectangle(cornerRadius: 5)
+            RoundedRectangle(cornerRadius: 4)
                 .fill(Color(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255))
-                .frame(width: 20, height: 20)
-                .overlay(Text("R").font(.system(size: 19.5, weight: .light)).foregroundStyle(.white))
+                .frame(width: 16, height: 16)
+                .overlay(Text("R").font(.system(size: 15.5, weight: .light)).foregroundStyle(.white))
                 .position(menuIcon)
             Text("Wed 12:40")
                 .font(.system(size: 13, weight: .medium))
