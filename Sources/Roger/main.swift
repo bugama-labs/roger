@@ -644,8 +644,17 @@ func loadAnimation(_ name: String) -> LottieAnimation? {
 
 /// A still frame of the mascot, cropped to the dog, for the menu bar.
 @MainActor
-func mascotIcon(_ name: String, points: CGFloat = 20) -> NSImage? {
-    renderMascot(name, pixels: Int(points * 2)).map { NSImage(cgImage: $0, size: NSSize(width: points, height: points)) }
+/// The menu-bar icon: a dot in the dog's fur color, orange with Claude and gray offline.
+func menuBarDot(claude: Bool) -> NSImage {
+    let color = claude ? NSColor(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255, alpha: 1)
+        : NSColor(red: 0x8F / 255, green: 0x99 / 255, blue: 0xA8 / 255, alpha: 1)
+    let side: CGFloat = 18, diameter: CGFloat = 11
+    return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+        color.setFill()
+        NSBezierPath(ovalIn: NSRect(x: (side - diameter) / 2, y: (side - diameter) / 2,
+                                    width: diameter, height: diameter)).fill()
+        return true
+    }
 }
 
 /// Renders one frame of a mascot animation (the first by default), cropped to the dog, as a
@@ -1299,7 +1308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func selectEngine(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let engine = Engine(rawValue: raw) {
             model.engine = engine
-            statusItem.button?.image = mascotIcon(engine == .claude ? "mascot-claude" : "mascot") ?? statusItem.button?.image
+            statusItem.button?.image = menuBarDot(claude: engine == .claude)
         }
     }
 
@@ -1328,8 +1337,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = mascotIcon(model.usesClaude ? "mascot-claude" : "mascot")
-            ?? NSImage(systemSymbolName: "text.badge.checkmark", accessibilityDescription: "Roger")
+        statusItem.button?.image = menuBarDot(claude: model.usesClaude)
+        statusItem.button?.setAccessibilityLabel("Roger")
         let menu = NSMenu()
         menu.addItem(withTitle: "Chat with Claude", action: #selector(togglePanel), keyEquivalent: "").target = self
         let engineItem = NSMenuItem(title: "Engine", action: nil, keyEquivalent: "")
