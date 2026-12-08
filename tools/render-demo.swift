@@ -3,7 +3,8 @@
 //   swiftc -swift-version 5 tools/render-demo.swift -o /tmp/render-demo
 //   /tmp/render-demo docs/roger.png docs/demo.png docs/chat.png
 //
-// demo.png shows the double-click fix and chat.png the right-click chat. The dog comes from
+// demo.png shows the fix (the dog appears next to selected text, one click fixes it) and
+// chat.png the chat from the menu-bar dot. The dog comes from
 // docs/roger.png (made by `Roger --render-readme`); the fixed text and the chat answer are real
 // Roger output (the answer shortened). The scenes are drawn with SwiftUI and saved as animated PNGs.
 
@@ -32,14 +33,16 @@ struct Frame {
     var fixedGlow: Double  // 0…1 green flash on the new text
     var cursor: CGPoint
     var clicks: [Double]  // 0…1 progress of click ripples on the cursor
-    var label: Double = 0  // 0…1 opacity of the "Double-click" label
+    var label: Double = 0  // 0…1 opacity of the "Click" label
+    var dogShown: Double = 0  // 0…1 the dog appearing next to the selection
     var mood: Mood
     var dogTime: Double  // seconds of dog animation played so far
 }
 
 let textStart = CGPoint(x: 52, y: 122)
 let textEnd = CGPoint(x: 470, y: 122)
-let dogCenter = CGPoint(x: 668, y: 178)
+// The app puts its 96 pt dog just below and right of where the selection ends.
+let dogCenter = CGPoint(x: textEnd.x + 58, y: textEnd.y + 62)
 
 func ease(_ x: Double) -> Double { let x = min(max(x, 0), 1); return x * x * (3 - 2 * x) }
 func lerp(_ a: CGPoint, _ b: CGPoint, _ t: Double) -> CGPoint {
@@ -58,25 +61,26 @@ func frame(at time: Double) -> Frame {
         let p = ease((t - 0.8) / 0.8)
         f.selected = p
         f.cursor = lerp(textStart, textEnd, p)
-    case ..<2.4:  // move to the dog
+    case ..<2.5:  // the dog appears next to the selection; move to it
         f.selected = 1
-        f.cursor = lerp(textEnd, dogCenter, ease((t - 1.6) / 0.8))
-    case ..<2.9:  // double-click
+        f.cursor = lerp(textEnd, dogCenter, ease((t - 1.9) / 0.6))
+    case ..<2.9:  // click
         f.selected = 1
         f.cursor = dogCenter
-        f.clicks = [(t - 2.4) / 0.35, (t - 2.58) / 0.35].filter { $0 >= 0 && $0 <= 1 }
+        f.clicks = [(t - 2.5) / 0.35].filter { $0 >= 0 && $0 <= 1 }
     case ..<4.3:  // Roger is thinking
         f.selected = 1
         f.cursor = dogCenter
         f.mood = .thinking
-    default:  // fixed
+    default:  // fixed, then the dog goes away
         f.text = scene.after
         f.fixedGlow = max(0, 1 - (t - 4.3) / 1.2)
         f.cursor = dogCenter
         f.mood = .happy
     }
-    // "Double-click" label: fades in as the cursor reaches the dog, out once Roger starts thinking.
-    f.label = min(ease((t - 2.1) / 0.3), 1 - ease((t - 3.3) / 0.4))
+    f.dogShown = min(ease((t - 1.7) / 0.3), 1 - ease((t - 5.6) / 0.4))
+    // "Click" label: fades in as the cursor reaches the dog, out once Roger starts thinking.
+    f.label = min(ease((t - 2.2) / 0.3), 1 - ease((t - 3.3) / 0.4))
     return f
 }
 
@@ -104,9 +108,13 @@ struct DemoView: View {
                 .frame(width: 470, alignment: .leading)
                 .offset(x: 48, y: 106)
 
-            DogView(dog: dog, mood: frame.mood)
-                .frame(width: 150, height: 150)
-                .position(x: dogCenter.x, y: dogCenter.y)
+            if frame.dogShown > 0 {
+                DogView(dog: dog, mood: frame.mood)
+                    .frame(width: 110, height: 110)
+                    .scaleEffect(0.6 + 0.4 * frame.dogShown)
+                    .opacity(frame.dogShown)
+                    .position(x: dogCenter.x, y: dogCenter.y)
+            }
 
             ForEach(Array(frame.clicks.enumerated()), id: \.offset) { _, p in
                 Circle()
@@ -115,14 +123,14 @@ struct DemoView: View {
                     .position(frame.cursor)
             }
             if frame.label > 0 {
-                Text("Double-click")
+                Text("Click")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(Color.accentColor, in: Capsule())
                     .opacity(frame.label)
-                    .position(x: dogCenter.x - 24, y: dogCenter.y - 92)
+                    .position(x: dogCenter.x + 100, y: dogCenter.y - 10)
             }
             Image(systemName: "cursorarrow")
                 .font(.system(size: 22))
@@ -148,17 +156,20 @@ struct DemoView: View {
     }
 }
 
-// MARK: - Chat scene (right-click)
+// MARK: - Chat scene (menu-bar dot → Chat with Claude)
 
-let chatLength = 8.0
+let chatLength = 9.0
 let question = "How do I politely say I'll be 10 minutes late?"
 let answer = "Try: **\"Hi all, running about 10 minutes late. Sorry! Please go ahead and start without me.\"**\n\nSend it as early as possible, and keep it short."
-let chatDog = CGPoint(x: 668, y: 362)
+let chatDog = CGPoint(x: 668, y: 372)
+
+let menuDot = CGPoint(x: 650, y: 13)
+let menuItem = CGPoint(x: 540, y: 44)
 
 struct ChatFrame {
     var cursor: CGPoint
     var clicks: [Double] = []
-    var label: Double = 0
+    var menu: Double = 0  // 0…1 the menu-bar menu showing
     var open: Double = 0  // 0…1 bubble appearing
     var typed = 0  // characters of the question in the input box
     var sent = false
@@ -167,21 +178,25 @@ struct ChatFrame {
 }
 
 func chatFrame(at t: Double) -> ChatFrame {
-    let rest = CGPoint(x: 260, y: 380)
+    let rest = CGPoint(x: 260, y: 300)
     var f = ChatFrame(cursor: rest)
-    f.label = min(ease((t - 1.2) / 0.3), 1 - ease((t - 2.6) / 0.4))
     switch t {
-    case ..<0.6: break
-    case ..<1.5: f.cursor = lerp(rest, chatDog, ease((t - 0.6) / 0.9))
-    default:
-        f.cursor = chatDog
-        f.clicks = [(t - 1.6) / 0.4].filter { $0 >= 0 && $0 <= 1 }
-        f.open = ease((t - 1.9) / 0.35)
-        f.typed = Int(Double(question.count) * min(max((t - 2.5) / 1.5, 0), 1))
-        f.sent = t >= 4.3
-        if f.sent && t < 5.5 { f.mood = .thinking }
-        if t >= 5.5 { f.mood = .happy; f.answered = ease((t - 5.5) / 0.4) }
+    case ..<0.5: break
+    case ..<1.4: f.cursor = lerp(rest, menuDot, ease((t - 0.5) / 0.9))
+    case ..<1.9:  // click the dot
+        f.cursor = menuDot
+        f.clicks = [(t - 1.4) / 0.4].filter { $0 <= 1 }
+    case ..<2.6: f.cursor = lerp(menuDot, menuItem, ease((t - 1.9) / 0.5))
+    default:  // choose "Chat with Claude", then ask
+        f.cursor = menuItem
+        f.clicks = [(t - 2.6) / 0.4].filter { $0 <= 1 }
+        f.open = ease((t - 2.9) / 0.35)
+        f.typed = Int(Double(question.count) * min(max((t - 3.5) / 1.5, 0), 1))
+        f.sent = t >= 5.3
+        if f.sent && t < 6.5 { f.mood = .thinking }
+        if t >= 6.5 { f.mood = .happy; f.answered = ease((t - 6.5) / 0.4) }
     }
+    f.menu = min(ease((t - 1.5) / 0.15), 1 - ease((t - 2.8) / 0.15))
     return f
 }
 
@@ -192,30 +207,25 @@ struct ChatView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color(white: 0.13)
+            menuBar
             if frame.open > 0 {
                 bubble
                     .scaleEffect(0.85 + 0.15 * frame.open, anchor: .bottomTrailing)
                     .opacity(frame.open)
-                    .offset(x: 140, y: 18)
+                    .offset(x: 140, y: 40)
+                DogView(dog: dog, mood: frame.mood)
+                    .frame(width: 130, height: 130)
+                    .opacity(frame.open)
+                    .position(chatDog)
             }
-            DogView(dog: dog, mood: frame.mood)
-                .frame(width: 130, height: 130)
-                .position(chatDog)
+            if frame.menu > 0 {
+                menu.opacity(frame.menu).offset(x: menuDot.x - 170, y: 28)
+            }
             ForEach(Array(frame.clicks.enumerated()), id: \.offset) { _, p in
                 Circle()
                     .stroke(Color.white.opacity(0.7 * (1 - p)), lineWidth: 2)
                     .frame(width: 10 + 40 * p, height: 10 + 40 * p)
                     .position(frame.cursor)
-            }
-            if frame.label > 0 {
-                Text("Right-click")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.accentColor, in: Capsule())
-                    .opacity(frame.label)
-                    .position(x: chatDog.x - 130, y: chatDog.y + 10)
             }
             Image(systemName: "cursorarrow")
                 .font(.system(size: 22))
@@ -224,6 +234,42 @@ struct ChatView: View {
                 .position(x: frame.cursor.x + 6, y: frame.cursor.y + 10)
         }
         .frame(width: 760, height: 440)
+    }
+
+    private var menuBar: some View {
+        ZStack(alignment: .topLeading) {
+            Rectangle().fill(Color(white: 0.2)).frame(width: 760, height: 26)
+            Circle()
+                .fill(Color(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255))
+                .frame(width: 14, height: 14)
+                .position(menuDot)
+            Text("Wed 12:40")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .position(x: 712, y: 13)
+        }
+    }
+
+    private var menu: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(["Chat with Claude", "Engine", "Quit Roger"], id: \.self) { title in
+                HStack {
+                    Text(title)
+                    Spacer()
+                    if title == "Engine" { Image(systemName: "chevron.right").font(.system(size: 10)) }
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(title == "Chat with Claude" && frame.cursor == menuItem ? Color.accentColor : .clear,
+                            in: RoundedRectangle(cornerRadius: 5))
+            }
+        }
+        .padding(5)
+        .frame(width: 190)
+        .background(Color(white: 0.24), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12)))
     }
 
     private var bubble: some View {
