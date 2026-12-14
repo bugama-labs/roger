@@ -370,25 +370,15 @@ func loadAnimation(_ name: String) -> LottieAnimation? {
 
 // MARK: - Menu-bar icon
 
-/// The menu-bar icon, like Fusion's: a thin white R on a rounded square in the dog's fur color,
-/// orange with Claude and gray offline. In color, so not a template image.
+/// The menu-bar icon: a paw print for the dog, filled with Claude and outlined offline. A template
+/// image, so macOS tints it to match the menu bar like its own icons.
 func menuBarIcon(claude: Bool) -> NSImage {
-    let color = claude ? NSColor(red: 0xE0 / 255, green: 0x72 / 255, blue: 0x54 / 255, alpha: 1)
-        : NSColor(red: 0x8F / 255, green: 0x99 / 255, blue: 0xA8 / 255, alpha: 1)
-    // The size Fusion's icon has in the menu bar, which macOS scales down from 22 pt.
-    let side: CGFloat = 18, square: CGFloat = 16
-    return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
-        let box = NSRect(x: (side - square) / 2, y: (side - square) / 2, width: square, height: square)
-        color.setFill()
-        NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4).fill()
-        // A little shorter than the f in Fusion's icon.
-        let font = NSFont.systemFont(ofSize: 13, weight: .light)
-        let letter = NSAttributedString(string: "R", attributes: [.font: font, .foregroundColor: NSColor.white])
-        // Center the capital itself, not its line, which has room for descenders (measured: 0.2 pt lower).
-        letter.draw(at: NSPoint(x: box.midX - letter.size().width / 2,
-                                y: box.midY - font.capHeight / 2 + font.descender - 0.2))
-        return true
-    }
+    let name = claude ? "pawprint.fill" : "pawprint"
+    let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+    let image = NSImage(systemSymbolName: name, accessibilityDescription: "Roger")?
+        .withSymbolConfiguration(config) ?? NSImage()
+    image.isTemplate = true
+    return image
 }
 
 /// Renders one frame of a mascot animation (the first by default), cropped to the dog, as a

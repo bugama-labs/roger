@@ -30,7 +30,7 @@ Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 |---|---|
 | Select text in any app | The dog appears next to it |
 | Click the dog | Fix the selected text |
-| Orange R in the menu bar → Engine | Claude, or Offline: Apple Intelligence on this Mac, no internet |
+| Paw icon in the menu bar → Engine | Claude, or Offline: Apple Intelligence on this Mac, no internet |
 
 ## Offline, without Claude
 
@@ -43,7 +43,7 @@ To set it up:
 2. Open **System Settings → Apple Intelligence & Siri** and turn on **Apple Intelligence**.
 3. Wait until the model is downloaded. The status shows under the switch. It needs several GB of free
    disk space, and macOS can wait until the Mac is on Wi-Fi and power.
-4. Click the orange R in the menu bar and choose **Engine → Offline (Apple Intelligence)**.
+4. Click the paw icon in the menu bar and choose **Engine → Offline (Apple Intelligence)**.
 
 Without Apple Intelligence, the Offline engine only fixes spelling, with the macOS spell checker.
 The same happens for languages that Apple Intelligence does not support, such as Russian. The
