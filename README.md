@@ -30,6 +30,7 @@ Needs macOS 15+ and [Claude Code](https://claude.com/claude-code).
 |---|---|
 | Select text in any app | The dog appears next to it |
 | Click the dog | Fix the selected text |
+| Triple-click the dog | Translate the selected text to Hebrew (Claude engine) |
 | Paw icon in the menu bar → Engine | Claude, or Offline: Apple Intelligence on this Mac, no internet |
 
 ## Offline, without Claude
